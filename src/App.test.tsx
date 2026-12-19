@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, it, expect, afterEach } from "vitest";
-import { cleanup, fireEvent, screen, render } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import App from "./App";
 afterEach(cleanup);
 beforeEach(() => {
@@ -62,7 +68,7 @@ it("opens, saves and searches using keyboard shortcuts", async () => {
     target: { value: "Engineer" },
   });
   shortcut("Enter");
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByText("Sample Labs")).toBeTruthy();
   fireEvent.click(screen.getByText("Settings"));
   shortcut("k");
@@ -87,4 +93,60 @@ it("moves jobs to trash and restores their history", () => {
   fireEvent.click(screen.getByText("Jobs"));
   expect(screen.getByText("Restored")).toBeTruthy();
   expect(screen.getByText("Moved to trash")).toBeTruthy();
+});
+
+it("groups distinct roles, warns on a repeated ID and permits reapplication", async () => {
+  render(<App />);
+  async function add(title: string, id: string, duplicate = false) {
+    fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+    for (const [key, value] of [
+      ["Company", "Sample Co"],
+      ["Role", title],
+      ["Job ID", id],
+    ])
+      fireEvent.change(screen.getByLabelText(key), { target: { value } });
+    fireEvent.click(screen.getByText("Save job"));
+    if (duplicate) {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Matching job ID",
+      );
+      fireEvent.click(screen.getByText("Save anyway"));
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  await add("Analyst", "01");
+  await add("Researcher", "02");
+  await add("Analyst", "01", true);
+  fireEvent.click(screen.getByText("Companies"));
+  fireEvent.click(screen.getByText("3 roles"));
+  expect(screen.getAllByText("Edit")).toHaveLength(3);
+  fireEvent.click(screen.getAllByText("Edit")[0]);
+  expect((screen.getByLabelText("Job ID") as HTMLInputElement).value).toBe(
+    "01",
+  );
+  fireEvent.change(screen.getByLabelText("Job ID"), {
+    target: { value: "03" },
+  });
+  fireEvent.click(screen.getByText("Save changes"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByText("03")).toBeTruthy();
+});
+
+it("previews a mapped CSV, skips invalid and duplicate rows and imports selected jobs", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByText("CSV"));
+  const text = async () =>
+    "Company,Position,Job ID,Status\nTest,Developer,42,Applied\nTest,Developer,42,Applied\nTest,Intern,43,Unrecognized";
+  fireEvent.change(screen.getByLabelText("Choose CSV"), {
+    target: { files: [{ text, size: 120 }] },
+  });
+  await screen.findByText("Map columns");
+  fireEvent.change(screen.getByRole("combobox", { name: "Role" }), {
+    target: { value: "1" },
+  });
+  expect(screen.getByText(/Matching job ID/)).toBeTruthy();
+  expect(screen.getByText("Unknown status")).toBeTruthy();
+  fireEvent.click(screen.getByText("Import 1 job"));
+  expect(await screen.findByText("Developer")).toBeTruthy();
+  expect(screen.getAllByText("Edit")).toHaveLength(1);
 });

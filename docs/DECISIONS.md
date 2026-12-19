@@ -5,3 +5,7 @@ Target Ubuntu deb first. Use Tauri 2 and React with local CSS and Lucide icons. 
 ## 0.2.0
 
 Desktop storage now uses bundled SQLCipher with a random key in Linux Secret Service. Debug and release keys and directories are separate. Zenity handles native file selection, passphrases and confirmation outside React. Unsupported or unavailable encryption stops desktop writes. Browser preview retains in-memory data only. Archive format 1 covers jobs and history. See MIGRATIONS.md.
+
+## 0.3.0
+
+Companies are grouped from active jobs. Renaming updates the selected active jobs and their histories in a single transaction. Job details store text references to submitted materials until document management is available. Papa Parse handles CSV mapping and preview locally. The Rust backend validates and commits each accepted batch atomically. Desktop CSV export uses a native file picker and refuses to overwrite files.

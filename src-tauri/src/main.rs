@@ -36,7 +36,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             frontend_ready,
-            storage::records
+            storage::records,
+            storage::export_csv
         ])
         .run(tauri::generate_context!())
         .expect("Unable to launch ApplyTrack");

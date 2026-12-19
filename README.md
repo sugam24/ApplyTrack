@@ -1,6 +1,6 @@
 # ApplyTrack
 
-Offline-first Linux application tracker under development. Desktop version 0.2.0 saves jobs locally in SQLCipher. The browser preview is temporary and loses all jobs when reloaded. Use fictional jobs while evaluating recovery.
+Offline-first Linux application tracker under development. Desktop version 0.3.0 saves jobs locally in SQLCipher. The browser preview is temporary and loses all jobs when reloaded. Use fictional jobs while evaluating recovery.
 
 ## Launch the desktop app
 
@@ -9,7 +9,7 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.2.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.3.0_amd64.deb
 ```
 
 ## Protect and recover your records
@@ -54,7 +54,17 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.2.0_amd64.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.3.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.
+
+## Jobs and companies in 0.3.0
+
+Open **Companies** to search by employer, view all active roles or rename the company across those roles. The directory groups names ignoring case and repeated spaces. Trashed jobs keep their original company name.
+
+Use **Add job** or Ctrl+N to record a job. **More job details** includes deadlines, pay, recruiter, application materials and tags. CV and cover letter fields store references only. Use **Edit** to revise a record. Matching company and job ID or matching normalized posting URL prompts for confirmation. Similar titles alone do not block a save.
+
+**CSV** accepts UTF-8 files up to 5 MB and 10,000 rows. Review the column mapping and preview. Imports skip invalid rows and default to excluding duplicates. Importing appends records. Export includes active jobs and their details in plaintext. Values that resemble spreadsheet formulas gain a leading apostrophe. For complete recovery use an encrypted backup instead.
+
+Before upgrading, export a portable backup in 0.2.0. Version 0.3.0 creates an encrypted local snapshot before upgrading existing profiles. Older app versions cannot read the upgraded database.

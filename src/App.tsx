@@ -10,42 +10,30 @@ import {
   Check,
   Inbox,
   Trash2,
+  Building2,
+  FileSpreadsheet,
   X,
 } from "lucide-react";
 
-const stages = [
-  "Saved",
-  "Preparing",
-  "Applied",
-  "Under review",
-  "Screening",
-  "Assessment",
-  "Interview",
-  "Final interview",
-  "Offer",
-  "Accepted",
-  "Declined",
-  "Rejected",
-  "Withdrawn",
-  "No response",
-  "Expired",
-];
+import {
+  stages,
+  fields,
+  validate,
+  norm,
+  indexJobs,
+  type Draft,
+  type Job,
+} from "./features/jobs";
+import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
   Jobs: BriefcaseBusiness,
+  Companies: Building2,
+  CSV: FileSpreadsheet,
   Trash: Trash2,
   Settings,
 };
 type Page = keyof typeof pages;
-type Job = {
-  id: string;
-  deleted: boolean;
-  history: string[];
-  company: string;
-  title: string;
-  status: string;
-  date: string;
-};
 type AppInfo = { version: string; platform: string; smoke_test: boolean };
 
 function today() {
@@ -106,6 +94,64 @@ export default function App() {
       );
     }
   }
+  const [editing, edit] = useState<Job>();
+  const [suggestion, suggest] = useState("");
+  const [warning, warn] = useState("");
+  const [formError, report] = useState("");
+  const [company, choose] = useState("");
+  const [formKey, reset] = useState(0);
+  function openJob(job?: Job) {
+    edit(job);
+    suggest("");
+    warn("");
+    report("");
+    reset((n) => n + 1);
+    dialog.current?.showModal();
+  }
+  async function save(drafts: Draft[], id?: string, batch = false) {
+    if (native) {
+      if (
+        !(await run(
+          batch
+            ? { kind: "Batch", drafts }
+            : { kind: "Save", draft: drafts[0], id: id ?? null },
+        ))
+      )
+        return false;
+    } else if (id) {
+      setRecords(
+        records.map((j) =>
+          j.id === id
+            ? {
+                ...j,
+                ...drafts[0],
+                history: ["Edited · " + drafts[0].status, ...j.history],
+              }
+            : j,
+        ),
+      );
+    } else {
+      setRecords([
+        ...drafts
+          .map((d) => ({
+            ...d,
+            id: crypto.randomUUID(),
+            deleted: false,
+            history: ["Added · " + d.status],
+          }))
+          .reverse(),
+        ...records,
+      ]);
+    }
+    navigate("Jobs");
+    return true;
+  }
+  const companies = new Map<string, Job[]>();
+  for (const job of jobs) {
+    const key = norm(job.company);
+    if (!companies.has(key)) companies.set(key, []);
+    companies.get(key)!.push(job);
+  }
   const [query, search] = useState("");
   const [stage, filter] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -132,6 +178,7 @@ export default function App() {
       if (e.key === "k") {
         e.preventDefault();
         setPage("Jobs");
+        choose("");
         filter("");
         requestAnimationFrame(() => {
           input.current?.focus();
@@ -160,13 +207,18 @@ export default function App() {
 
   function navigate(next: Page, status = "") {
     setPage(next);
+    choose("");
     search("");
     filter(status);
   }
+  const [limit, show] = useState(50);
+  useEffect(() => show(50), [page, company, query, stage]);
   const matches = jobs.filter(
     (job) =>
+      (!company || norm(job.company) === company) &&
       (!stage || job.status === stage) &&
-      (job.company + " " + job.title)
+      [job.company, job.title, ...Object.values(job.details)]
+        .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
@@ -208,7 +260,7 @@ export default function App() {
             id="add-job"
             disabled={!ready || busy}
             className="primary"
-            onClick={() => dialog.current?.showModal()}
+            onClick={() => openJob()}
           >
             <Plus /> Add job
           </button>
@@ -225,7 +277,56 @@ export default function App() {
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
         )}
-        {!ready ? null : page === "Settings" ? (
+        {!ready ? null : page === "CSV" ? (
+          <Csv
+            jobs={jobs}
+            busy={busy}
+            save={(rows) => save(rows, undefined, true)}
+          />
+        ) : page === "Companies" ? (
+          <section>
+            <div className="tools">
+              <Search />
+              <input
+                aria-label="Search companies"
+                placeholder="Find a company"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+            </div>
+            {!jobs.length && (
+              <div className="empty">
+                Add a job to start your company directory.
+              </div>
+            )}
+            {jobs.length > 0 &&
+              ![...companies.keys()].some((key) =>
+                key.includes(norm(query)),
+              ) && <div className="empty">No matching companies</div>}
+            {[...companies]
+              .filter(([key]) => key.includes(norm(query)))
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([key, roles]) => (
+                <button
+                  key={key}
+                  className="company"
+                  onClick={() => {
+                    navigate("Jobs");
+                    choose(key);
+                  }}
+                >
+                  <Building2 />
+                  <span>
+                    {roles[0].company}
+                    <small>{roles.map((j) => j.title).join(" · ")}</small>
+                  </span>
+                  <b>
+                    {roles.length} {roles.length === 1 ? "role" : "roles"}
+                  </b>
+                </button>
+              ))}
+          </section>
+        ) : page === "Settings" ? (
           <section>
             <label>
               Appearance
@@ -286,12 +387,75 @@ export default function App() {
                 ))}
               </div>
             )}
+            {company && (
+              <>
+                <button onClick={() => navigate("Companies")}>
+                  ← All companies
+                </button>
+                {companies.has(company) && (
+                  <details key={company}>
+                    <summary>Rename company</summary>
+                    <form
+                      className="tools"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const name = String(
+                          new FormData(e.currentTarget).get("name"),
+                        ).trim();
+                        if (!name) return;
+                        if (
+                          norm(name) !== company &&
+                          companies.has(norm(name))
+                        ) {
+                          message("A company with this name already exists.");
+                          return;
+                        }
+                        const ids = companies.get(company)!.map((j) => j.id);
+                        if (native) {
+                          if (!(await run({ kind: "Rename", ids, name })))
+                            return;
+                        } else
+                          setRecords(
+                            records.map((j) =>
+                              ids.includes(j.id)
+                                ? {
+                                    ...j,
+                                    company: name,
+                                    history: [
+                                      "Renamed from " + j.company,
+                                      ...j.history,
+                                    ],
+                                  }
+                                : j,
+                            ),
+                          );
+                        choose(norm(name));
+                        message("");
+                      }}
+                    >
+                      <input
+                        aria-label="New company name"
+                        name="name"
+                        maxLength={250}
+                        required
+                        defaultValue={companies.get(company)?.[0].company}
+                      />
+                      <button disabled={busy}>
+                        Rename for {companies.get(company)!.length} jobs
+                      </button>
+                    </form>
+                  </details>
+                )}
+              </>
+            )}
             <h2>
-              {page === "Overview"
-                ? "Job activity"
-                : page === "Trash"
-                  ? "Deleted jobs"
-                  : "Applications"}
+              {company
+                ? companies.get(company)?.[0].company || company
+                : page === "Overview"
+                  ? "Job activity"
+                  : page === "Trash"
+                    ? "Deleted jobs"
+                    : "Applications"}
             </h2>
             <section>
               <div className="tools">
@@ -315,72 +479,116 @@ export default function App() {
                 </select>
               </div>
               {matches.length ? (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Company</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th>Applied</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matches.map((job) => (
-                      <tr key={job.id}>
-                        <td>{job.company}</td>
-                        <td>
-                          {job.title}
-                          <details>
-                            <summary>History</summary>
-                            {job.history.map((item, i) => (
-                              <p key={i}>{item}</p>
-                            ))}
-                          </details>
-                        </td>
-                        <td>
-                          <select
-                            aria-label={"Status for " + job.title}
-                            disabled={busy || job.deleted}
-                            value={job.status}
-                            onChange={(e) => {
-                              const status = e.target.value;
-                              update(
-                                job,
-                                {
-                                  status,
-                                  date:
-                                    job.date ||
-                                    (status === "Applied" ? today() : ""),
-                                },
-                                status,
-                              );
-                            }}
-                          >
-                            {stages.map((s) => (
-                              <option key={s}>{s}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td>{job.date || "—"}</td>
-                        <td>
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              update(
-                                job,
-                                { deleted: !job.deleted },
-                                job.deleted ? "Restored" : "Moved to trash",
-                              )
-                            }
-                          >
-                            {job.deleted ? "Restore" : "Move to trash"}
-                          </button>
-                        </td>
+                <>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Company</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Applied</th>
+                        <th>Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {matches.slice(0, limit).map((job) => (
+                        <tr key={job.id}>
+                          <td>
+                            {job.deleted ? (
+                              job.company
+                            ) : (
+                              <button
+                                className="link"
+                                onClick={() => {
+                                  navigate("Jobs");
+                                  choose(norm(job.company));
+                                }}
+                              >
+                                {job.company}
+                              </button>
+                            )}
+                            <small>{job.details.location}</small>
+                          </td>
+                          <td>
+                            {job.title}
+                            {Object.keys(job.details).length > 0 && (
+                              <details>
+                                <summary>Details</summary>
+                                {Object.entries(job.details).map(
+                                  ([key, value]) => (
+                                    <p key={key}>
+                                      <b>{fields[key]}</b>
+                                      <br />
+                                      {value}
+                                    </p>
+                                  ),
+                                )}
+                              </details>
+                            )}
+                            <details>
+                              <summary>History</summary>
+                              {job.history.map((item, i) => (
+                                <p key={i}>{item}</p>
+                              ))}
+                            </details>
+                          </td>
+                          <td>
+                            <select
+                              aria-label={"Status for " + job.title}
+                              disabled={busy || job.deleted}
+                              value={job.status}
+                              onChange={(e) => {
+                                const status = e.target.value;
+                                update(
+                                  job,
+                                  {
+                                    status,
+                                    date:
+                                      job.date ||
+                                      (status === "Applied" ? today() : ""),
+                                  },
+                                  status,
+                                );
+                              }}
+                            >
+                              {stages.map((s) => (
+                                <option key={s}>{s}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>{job.date || "—"}</td>
+                          <td>
+                            {!job.deleted && (
+                              <button
+                                disabled={busy}
+                                onClick={() => openJob(job)}
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                update(
+                                  job,
+                                  { deleted: !job.deleted },
+                                  job.deleted ? "Restored" : "Moved to trash",
+                                )
+                              }
+                            >
+                              {job.deleted ? "Restore" : "Move to trash"}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {matches.length > limit && (
+                    <button onClick={() => show(limit + 50)}>
+                      Show more · {limit} of {matches.length}
+                    </button>
+                  )}
+                </>
               ) : (
                 <div className="empty">
                   <Inbox />
@@ -406,46 +614,88 @@ export default function App() {
           </>
         )}
       </main>
-      <dialog ref={dialog} aria-label="Add job">
+      <dialog
+        ref={dialog}
+        aria-label={editing ? "Edit job" : "Add job"}
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+      >
         <form
+          key={formKey}
+          onChange={(e) => {
+            const form = new FormData(e.currentTarget);
+            const role = String(form.get("title") || "");
+            const employer = String(form.get("company") || "");
+            const similar = records.find(
+              (j) =>
+                !j.deleted &&
+                j.id !== editing?.id &&
+                norm(j.company) === norm(employer) &&
+                norm(role).length >= 3 &&
+                (norm(j.title).includes(norm(role)) ||
+                  norm(role).includes(norm(j.title))),
+            );
+            suggest(
+              similar
+                ? "Similar role · " +
+                    similar.title +
+                    " (" +
+                    similar.status +
+                    ")"
+                : "",
+            );
+            warn("");
+            report("");
+          }}
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
             const data = new FormData(form);
             const field = (key: string) => String(data.get(key)).trim();
             const status = field("status");
-            const job = {
+            const job: Draft = {
               company: field("company"),
               title: field("title"),
               status,
               date: ["Saved", "Preparing"].includes(status)
                 ? ""
                 : field("date"),
+              details: Object.fromEntries(
+                Object.keys(fields)
+                  .filter((k) => field(k))
+                  .map((k) => [k, field(k)]),
+              ),
             };
-            if (!job.company || !job.title) return;
-            if (native) {
-              if (!(await run({ kind: "Add", ...job }))) return;
-            } else
-              setRecords([
-                {
-                  ...job,
-                  id: crypto.randomUUID(),
-                  deleted: false,
-                  history: ["Added · " + status],
-                },
-                ...records,
-              ]);
-            navigate("Jobs");
-            form.reset();
-            if ((e.nativeEvent as SubmitEvent).submitter?.id === "another")
-              form.querySelector("input")?.focus();
-            else dialog.current?.close();
+            const error = validate(job);
+            if (error) {
+              report(error);
+              return;
+            }
+            const match = indexJobs(
+              records.filter((j) => !j.deleted && j.id !== editing?.id),
+            )(job);
+            if (match.duplicate && warning !== match.text) {
+              warn(match.text);
+              return;
+            }
+            const another =
+              (e.nativeEvent as SubmitEvent).submitter?.id === "another";
+            if (!(await save([job], editing?.id))) return;
+            if (another) {
+              reset((n) => n + 1);
+              suggest("");
+              warn("");
+              report("");
+              dialog.current?.scrollTo?.(0, 0);
+            } else dialog.current?.close();
           }}
         >
           <header>
-            <h2>Add job</h2>
+            <h2>{editing ? "Edit job" : "Add job"}</h2>
             <button
               type="button"
+              disabled={busy}
               aria-label="Close"
               onClick={() => dialog.current?.close()}
             >
@@ -456,6 +706,10 @@ export default function App() {
             Company
             <input
               name="company"
+              list="known-companies"
+              defaultValue={
+                editing?.company ?? companies.get(company)?.[0].company ?? ""
+              }
               maxLength={250}
               required
               pattern=".*\S.*"
@@ -464,11 +718,17 @@ export default function App() {
           </label>
           <label>
             Role
-            <input name="title" maxLength={250} required pattern=".*\S.*" />
+            <input
+              defaultValue={editing?.title}
+              name="title"
+              maxLength={250}
+              required
+              pattern=".*\S.*"
+            />
           </label>
           <label>
             Status
-            <select name="status" defaultValue="Applied">
+            <select name="status" defaultValue={editing?.status ?? "Applied"}>
               {stages.map((s) => (
                 <option key={s}>{s}</option>
               ))}
@@ -476,8 +736,57 @@ export default function App() {
           </label>
           <label>
             Applied on (ignored for Saved and Preparing)
-            <input name="date" type="date" defaultValue={today()} />
+            <input
+              name="date"
+              type="date"
+              defaultValue={editing?.date ?? today()}
+            />
           </label>
+          <datalist id="known-companies">
+            {[...companies.values()].map((roles) => (
+              <option key={roles[0].id} value={roles[0].company} />
+            ))}
+          </datalist>
+          <div className="grid">
+            {["jobId", "url"].map((k) => (
+              <label key={k}>
+                {fields[k]}
+                <input name={k} defaultValue={editing?.details[k]} />
+              </label>
+            ))}
+          </div>
+          <details open={!!editing}>
+            <summary>More job details</summary>
+            <div className="grid">
+              {Object.keys(fields)
+                .slice(2)
+                .map((k) => (
+                  <label key={k}>
+                    {fields[k]}
+                    {k === "description" ? (
+                      <textarea
+                        rows={4}
+                        name={k}
+                        defaultValue={editing?.details[k]}
+                      />
+                    ) : (
+                      <input
+                        name={k}
+                        type={
+                          ["deadline", "followUp"].includes(k) ? "date" : "text"
+                        }
+                        defaultValue={editing?.details[k]}
+                      />
+                    )}
+                  </label>
+                ))}
+            </div>
+          </details>
+          {suggestion && !warning && <p>{suggestion}</p>}
+          {warning && (
+            <p role="alert">{warning}. Save again to keep both applications.</p>
+          )}
+          {formError && <p role="alert">{formError}</p>}
           {native ? (
             notice && <p role="alert">{notice}</p>
           ) : (
@@ -485,11 +794,13 @@ export default function App() {
           )}
           <header>
             <button disabled={busy} className="primary">
-              Save job
+              {warning ? "Save anyway" : editing ? "Save changes" : "Save job"}
             </button>
-            <button disabled={busy} id="another">
-              Save and add another
-            </button>
+            {!editing && (
+              <button disabled={busy} id="another">
+                Save and add another
+              </button>
+            )}
           </header>
         </form>
       </dialog>

@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::{
     fs::{self, File},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -7,6 +8,64 @@ use std::{
     sync::Mutex,
 };
 use uuid::Uuid;
+const DETAILS: &str = include_str!("../migrations/002.sql");
+
+#[derive(Deserialize, Clone)]
+pub struct Draft {
+    company: String,
+    title: String,
+    status: String,
+    date: String,
+    details: BTreeMap<String, String>,
+}
+
+fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
+    let Draft {
+        company,
+        title,
+        status,
+        date,
+        details,
+    } = draft;
+    let (id, event) = if let Some(id) = id {
+        if tx.execute(
+            "UPDATE jobs SET company=?,title=?,status=?,applied=? WHERE id=? AND deleted=0",
+            params![company.trim(), title.trim(), status, date, id],
+        )? != 1
+        {
+            return Err("Missing job".into());
+        }
+        tx.execute("DELETE FROM job_details WHERE job=?", [&id])?;
+        (id, format!("Edited · {status}"))
+    } else {
+        let id = Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO jobs(id,company,title,status,applied) VALUES(?,?,?,?,?)",
+            params![id, company.trim(), title.trim(), status, date],
+        )?;
+        (id, format!("Added · {status}"))
+    };
+    for (field, value) in details {
+        if value.trim().is_empty() {
+            continue;
+        }
+        if matches!(field.as_str(), "deadline" | "followUp") {
+            chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")?;
+        }
+        if field == "url" && !matches!(tauri::Url::parse(&value)?.scheme(), "http" | "https") {
+            return Err("Invalid posting URL".into());
+        }
+        tx.execute(
+            "INSERT INTO job_details VALUES(?,?,?)",
+            params![id, field, value],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO history(job,event) VALUES(?,?)",
+        params![id, event],
+    )?;
+    Ok(())
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
@@ -17,11 +76,16 @@ const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, databas
 #[serde(tag = "kind")]
 pub enum Action {
     Load,
-    Add {
-        company: String,
-        title: String,
-        status: String,
-        date: String,
+    Save {
+        id: Option<String>,
+        draft: Draft,
+    },
+    Rename {
+        ids: Vec<String>,
+        name: String,
+    },
+    Batch {
+        drafts: Vec<Draft>,
     },
     Status {
         id: String,
@@ -45,6 +109,7 @@ pub struct Job {
     status: String,
     date: String,
     deleted: bool,
+    details: BTreeMap<String, String>,
     history: Vec<String>,
 }
 
@@ -74,10 +139,14 @@ fn connect(path: &Path, key: &str, read_only: bool) -> Result<Connection> {
     Ok(db)
 }
 
+fn version(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("PRAGMA user_version", [], |r| r.get(0))
+}
+
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version)=1
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -94,7 +163,7 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
     verify(from)?;
     let tx = to.transaction()?;
     tx.execute_batch("DELETE FROM history; DELETE FROM jobs;")?;
-    for (select, insert) in [
+    let mut tables = vec![
         (
             "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid",
             "INSERT INTO jobs VALUES (?,?,?,?,?,?)",
@@ -103,7 +172,14 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             "SELECT job,event,at FROM history ORDER BY rowid",
             "INSERT INTO history VALUES (?,?,?)",
         ),
-    ] {
+    ];
+    if version(from)? == 2 {
+        tables.push((
+            "SELECT job,field,value FROM job_details",
+            "INSERT INTO job_details VALUES(?,?,?)",
+        ));
+    }
+    for (select, insert) in tables {
         let mut source = from.prepare(select)?;
         let count = source.column_count();
         let mut rows = source.query([])?;
@@ -125,6 +201,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
     {
         let mut archive = connect(tmp.path(), key, false)?;
         archive.execute_batch(SCHEMA)?;
+        if version(db)? == 2 {
+            archive.execute_batch(DETAILS)?;
+        }
         replace(db, &mut archive)?;
     }
     verify(&connect(tmp.path(), key, true)?)?;
@@ -155,12 +234,24 @@ impl Store {
             let mut new = connect(tmp.path(), &key, false)?;
             let tx = new.transaction()?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(DETAILS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
-        let db = connect(&path, &key, false)?;
+        let mut db = connect(&path, &key, false)?;
         verify(&db)?;
+        if version(&db)? == 1 {
+            snapshot(
+                &db,
+                &dir.join(format!("before-v2-{}.db", Uuid::new_v4())),
+                &key,
+            )?;
+            let tx = db.transaction()?;
+            tx.execute_batch(DETAILS)?;
+            verify(&tx)?;
+            tx.commit()?;
+        }
         Ok(Self {
             db,
             dir,
@@ -173,6 +264,9 @@ impl Store {
         let mut stmt = self.db.prepare(
             "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid DESC",
         )?;
+        let mut details = self
+            .db
+            .prepare("SELECT field,value FROM job_details WHERE job=?")?;
         let mut history = self.db.prepare(
             "SELECT at || ' UTC · ' || event FROM history WHERE job=? ORDER BY rowid DESC",
         )?;
@@ -181,7 +275,11 @@ impl Store {
             let events = history
                 .query_map([&id], |h| h.get(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            let fields = details
+                .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
             Ok(Job {
+                details: fields,
                 id,
                 company: r.get(1)?,
                 title: r.get(2)?,
@@ -197,18 +295,36 @@ impl Store {
     fn change(&mut self, action: Action) -> Result<()> {
         let tx = self.db.transaction()?;
         let (id, event) = match action {
-            Action::Add {
-                company,
-                title,
-                status,
-                date,
-            } => {
-                let id = Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO jobs(id,company,title,status,applied) VALUES(?,?,?,?,?)",
-                    params![id, company.trim(), title.trim(), status, date],
-                )?;
-                (id, format!("Added · {status}"))
+            Action::Save { id, draft } => {
+                save(&tx, id, draft)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Rename { ids, name } => {
+                for id in ids {
+                    let old: String = tx.query_row(
+                        "SELECT company FROM jobs WHERE id=? AND deleted=0",
+                        [&id],
+                        |r| r.get(0),
+                    )?;
+                    tx.execute(
+                        "UPDATE jobs SET company=? WHERE id=?",
+                        params![name.trim(), id],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO history(job,event) VALUES(?,?)",
+                        params![id, format!("Renamed from {old}")],
+                    )?;
+                }
+                return Ok(tx.commit()?);
+            }
+            Action::Batch { drafts } => {
+                if !(1..=10000).contains(&drafts.len()) {
+                    return Err("Invalid batch size".into());
+                }
+                for draft in drafts {
+                    save(&tx, None, draft)?;
+                }
+                return Ok(tx.commit()?);
             }
             Action::Status { id, status, date } => {
                 if tx.execute("UPDATE jobs SET status=?,applied=CASE WHEN applied='' AND ?='Applied' THEN ? ELSE applied END WHERE id=? AND deleted=0",params![status,status,date,id])?!=1 {return Err("Missing job".into())}
@@ -429,7 +545,14 @@ mod tests {
     }
 
     fn add() -> Action {
-        Action::Add {
+        Action::Save {
+            id: None,
+            draft: sample(),
+        }
+    }
+    fn sample() -> Draft {
+        Draft {
+            details: BTreeMap::from([("jobId".into(), "TEST-42".into())]),
             company: "Synthetic Company".into(),
             title: "Designer".into(),
             status: "Applied".into(),
@@ -480,15 +603,95 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn upgrade_and_restore_v1() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = connect(&dir.path().join("jobs.db"), "test", false)?;
+        old.execute_batch(SCHEMA)?;
+        old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
+        drop(old);
+        let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
+        assert_eq!(version(&store.db)?, 2);
+        let original = store.jobs()?;
+        assert_eq!(original[0].history.len(), 1);
+        store.change(Action::Save {
+            id: Some("legacy".into()),
+            draft: sample(),
+        })?;
+        assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
+        let file = fs::read_dir(dir.path())?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v2-"))
+            .unwrap();
+        store.restore(&connect(&file.path(), "test", true)?)?;
+        assert_eq!(store.jobs()?, original);
+        Ok(())
+    }
+    #[test]
+    fn batch_rolls_back() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
+        let mut invalid = sample();
+        invalid.status = "invalid".into();
+        assert!(store
+            .change(Action::Batch {
+                drafts: vec![sample(), invalid]
+            })
+            .is_err());
+        assert!(store.jobs()?.is_empty());
+        store.change(Action::Batch {
+            drafts: vec![sample(), sample()],
+        })?;
+        let jobs = store.jobs()?;
+        assert_eq!(jobs.len(), 2);
+        store.change(Action::Rename {
+            ids: jobs.into_iter().map(|j| j.id).collect(),
+            name: "New name".into(),
+        })?;
+        assert!(store
+            .jobs()?
+            .iter()
+            .all(|j| j.company == "New name" && j.history.len() == 2));
+        Ok(())
+    }
+    #[test]
     fn invalid_data_is_atomic() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
         let mut job = add();
-        if let Action::Add { date, .. } = &mut job {
+        if let Action::Save {
+            draft: Draft { date, .. },
+            ..
+        } = &mut job
+        {
             *date = "2026-02-30".into()
         }
         assert!(store.change(job).is_err());
         assert!(store.jobs()?.is_empty());
         Ok(())
     }
+}
+
+#[tauri::command]
+pub async fn export_csv(csv: String) -> std::result::Result<(), String> {
+    use std::io::Write;
+    tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        let path = PathBuf::from(dialog(&[
+            "--file-selection",
+            "--save",
+            "--title=Export unencrypted job data",
+            "--filename=ApplyTrack.csv",
+        ])?);
+        if path.extension() != Some(std::ffi::OsStr::new("csv")) {
+            return Err("Expected CSV".into());
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
+        file.write_all(csv.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path)?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Export interrupted")?
+    .map_err(|_| "Export cancelled or failed. Choose a new .csv filename.".into())
 }

@@ -230,3 +230,75 @@ details p {
   padding: 12px;
   border-radius: 9px;
 }
+dialog {
+  width: min(620px, 94vw);
+  max-height: 90vh;
+}
+dialog header:last-child {
+  margin-top: 20px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px 16px;
+}
+.grid label {
+  margin: 5px 0;
+  min-width: 0;
+}
+.grid input,
+.grid select,
+textarea {
+  min-width: 0;
+  width: 100%;
+}
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+}
+dialog summary {
+  font-size: 15px;
+  margin: 12px 0;
+}
+.company {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  padding: 20px;
+}
+.company span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.link {
+  padding: 0;
+  color: var(--accent);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.csv {
+  padding: 24px;
+}
+.csv h2:first-child {
+  margin-top: 0;
+}
+.preview {
+  max-height: 350px;
+  overflow: auto;
+}
+.inline {
+  display: flex;
+  align-items: center;
+}
+td details p {
+  white-space: pre-wrap;
+}
