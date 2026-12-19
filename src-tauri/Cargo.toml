@@ -1,6 +1,6 @@
 [package]
 name = "applytrack"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [build-dependencies]
@@ -9,3 +9,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

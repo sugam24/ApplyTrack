@@ -210,3 +210,23 @@ dialog h2 {
 dialog::backdrop {
   background: #11152b77;
 }
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+summary {
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+details p {
+  font-size: 13px;
+  min-width: 150px;
+}
+[role="alert"],
+[role="status"] {
+  color: var(--ink);
+  background: var(--wash);
+  padding: 12px;
+  border-radius: 9px;
+}

@@ -1,0 +1,494 @@
+use rusqlite::{params, Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const SCHEMA: &str = include_str!("../migrations/001.sql");
+const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
+const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, database version and file permissions. Keep the original files for recovery.";
+
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+pub enum Action {
+    Load,
+    Add {
+        company: String,
+        title: String,
+        status: String,
+        date: String,
+    },
+    Status {
+        id: String,
+        status: String,
+        date: String,
+    },
+    Trash {
+        id: String,
+        deleted: bool,
+    },
+    Export,
+    Import,
+    LocalRestore,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Job {
+    id: String,
+    company: String,
+    title: String,
+    status: String,
+    date: String,
+    deleted: bool,
+    history: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Storage(pub Mutex<Option<Store>>);
+pub struct Store {
+    db: Connection,
+    dir: PathBuf,
+    key: String,
+    _lock: File,
+}
+
+fn connect(path: &Path, key: &str, read_only: bool) -> Result<Connection> {
+    if key.is_empty() {
+        return Err("Empty key".into());
+    }
+    let db = if read_only {
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?
+    } else {
+        Connection::open(path)?
+    };
+    db.pragma_update(None, "key", key)?;
+    let _: String = db.query_row("PRAGMA cipher_version", [], |r| r.get(0))?;
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;",
+    )?;
+    Ok(db)
+}
+
+fn verify(db: &Connection) -> Result<()> {
+    let valid: bool = db.query_row(
+        "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
+      AND (SELECT user_version FROM pragma_user_version)=1
+      AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+        [],
+        |r| r.get(0),
+    )?;
+    let check: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if !valid || check != "ok" {
+        return Err("Invalid database".into());
+    }
+    Ok(())
+}
+
+// Copy only the known data columns. Never run schema or triggers from an archive.
+fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
+    verify(from)?;
+    let tx = to.transaction()?;
+    tx.execute_batch("DELETE FROM history; DELETE FROM jobs;")?;
+    for (select, insert) in [
+        (
+            "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid",
+            "INSERT INTO jobs VALUES (?,?,?,?,?,?)",
+        ),
+        (
+            "SELECT job,event,at FROM history ORDER BY rowid",
+            "INSERT INTO history VALUES (?,?,?)",
+        ),
+    ] {
+        let mut source = from.prepare(select)?;
+        let count = source.column_count();
+        let mut rows = source.query([])?;
+        let mut dest = tx.prepare(insert)?;
+        while let Some(row) = rows.next()? {
+            let values = (0..count)
+                .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            dest.execute(rusqlite::params_from_iter(values))?;
+        }
+    }
+    verify(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
+    let tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
+    {
+        let mut archive = connect(tmp.path(), key, false)?;
+        archive.execute_batch(SCHEMA)?;
+        replace(db, &mut archive)?;
+    }
+    verify(&connect(tmp.path(), key, true)?)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path)?;
+    Ok(())
+}
+
+impl Store {
+    fn open(dir: PathBuf, get_key: impl FnOnce(bool) -> Result<String>) -> Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("profile.lock"))?;
+        lock.try_lock()
+            .map_err(|_| "Close the other ApplyTrack window first.")?;
+        let path = dir.join("jobs.db");
+        let exists = path.try_exists()?;
+        let key = get_key(exists)?;
+        if !exists {
+            let tmp = tempfile::NamedTempFile::new_in(&dir)?;
+            let mut new = connect(tmp.path(), &key, false)?;
+            let tx = new.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.commit()?;
+            drop(new);
+            tmp.persist_noclobber(&path)?;
+        }
+        let db = connect(&path, &key, false)?;
+        verify(&db)?;
+        Ok(Self {
+            db,
+            dir,
+            key,
+            _lock: lock,
+        })
+    }
+
+    fn jobs(&self) -> Result<Vec<Job>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid DESC",
+        )?;
+        let mut history = self.db.prepare(
+            "SELECT at || ' UTC · ' || event FROM history WHERE job=? ORDER BY rowid DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id: String = r.get(0)?;
+            let events = history
+                .query_map([&id], |h| h.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Job {
+                id,
+                company: r.get(1)?,
+                title: r.get(2)?,
+                status: r.get(3)?,
+                date: r.get(4)?,
+                deleted: r.get(5)?,
+                history: events,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn change(&mut self, action: Action) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let (id, event) = match action {
+            Action::Add {
+                company,
+                title,
+                status,
+                date,
+            } => {
+                let id = Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO jobs(id,company,title,status,applied) VALUES(?,?,?,?,?)",
+                    params![id, company.trim(), title.trim(), status, date],
+                )?;
+                (id, format!("Added · {status}"))
+            }
+            Action::Status { id, status, date } => {
+                if tx.execute("UPDATE jobs SET status=?,applied=CASE WHEN applied='' AND ?='Applied' THEN ? ELSE applied END WHERE id=? AND deleted=0",params![status,status,date,id])?!=1 {return Err("Missing job".into())}
+                (id, status)
+            }
+            Action::Trash { id, deleted } => {
+                if tx.execute(
+                    "UPDATE jobs SET deleted=? WHERE id=? AND deleted<>?",
+                    params![deleted, id, deleted],
+                )? != 1
+                {
+                    return Err("Missing job".into());
+                }
+                (
+                    id,
+                    String::from(if deleted {
+                        "Moved to trash"
+                    } else {
+                        "Restored"
+                    }),
+                )
+            }
+            _ => return Err("Invalid edit".into()),
+        };
+        tx.execute(
+            "INSERT INTO history(job,event) VALUES(?,?)",
+            params![id, event],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn restore(&mut self, source: &Connection) -> Result<()> {
+        verify(source)?;
+        snapshot(
+            &self.db,
+            &self.dir.join(format!("before-{}.db", Uuid::new_v4())),
+            &self.key,
+        )?;
+        replace(source, &mut self.db)
+    }
+
+    fn daily(&self) -> Result<()> {
+        let path = self
+            .dir
+            .join(format!("daily-{}.db", chrono::Local::now().date_naive()));
+        let count: i64 = self
+            .db
+            .query_row("SELECT count(*) FROM jobs", [], |r| r.get(0))?;
+        if count > 0 && !path.try_exists()? {
+            snapshot(&self.db, &path, &self.key)?;
+        }
+        Ok(())
+    }
+}
+
+fn profile_key(profile: &str, exists: bool) -> Result<String> {
+    let entry = keyring::Entry::new("dev.applytrack.desktop", profile)?;
+    match entry.get_password() {
+        Ok(k) if !k.is_empty() => Ok(k),
+        Err(keyring::Error::NoEntry) if !exists => {
+            let k = format!("{}{}", Uuid::new_v4(), Uuid::new_v4());
+            entry.set_password(&k)?;
+            if entry.get_password()? != k {
+                return Err(KEY_ERROR.into());
+            }
+            Ok(k)
+        }
+        _ => Err(KEY_ERROR.into()),
+    }
+}
+
+fn dialog(args: &[&str]) -> Result<String> {
+    let out = std::process::Command::new("/usr/bin/zenity")
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err("Cancelled".into());
+    }
+    Ok(String::from_utf8(out.stdout)?
+        .trim_end_matches('\n')
+        .to_owned())
+}
+
+fn password() -> Result<String> {
+    let pass = dialog(&[
+        "--password",
+        "--title=ApplyTrack recovery passphrase (12+ characters)",
+    ])?;
+    if pass.chars().count() < 12 {
+        return Err("Use at least 12 characters.".into());
+    }
+    Ok(pass)
+}
+
+impl Store {
+    fn archive(&mut self, action: Action) -> Result<()> {
+        if matches!(action, Action::Export) {
+            let path = dialog(&[
+                "--file-selection",
+                "--save",
+                "--title=Choose a new backup file",
+                "--filename=ApplyTrack.atbackup",
+            ])?;
+            let pass = password()?;
+            if pass != dialog(&["--password", "--title=Confirm recovery passphrase"])? {
+                return Err("Passphrases differ".into());
+            }
+            return snapshot(&self.db, Path::new(&path), &pass);
+        }
+        let local = matches!(action, Action::LocalRestore);
+        let start = if local {
+            format!("--filename={}/", self.dir.display())
+        } else {
+            "--file-filter=*.atbackup *".to_owned()
+        };
+        let path = dialog(&[
+            "--file-selection",
+            "--title=Select ApplyTrack backup",
+            &start,
+        ])?;
+        let key = if local { self.key.clone() } else { password()? };
+        let source = connect(Path::new(&path), &key, true)?;
+        source.execute_batch("BEGIN")?;
+        verify(&source)?;
+        let (total, trash): (i64, i64) = source.query_row(
+            "SELECT count(*),coalesce(sum(deleted),0) FROM jobs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        dialog(&["--question","--title=Replace all jobs?",&format!("--text=Restore {} active jobs and {trash} trashed jobs? A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
+        self.restore(&source)
+    }
+}
+
+#[tauri::command]
+pub async fn records(
+    app: tauri::AppHandle,
+    action: Action,
+) -> std::result::Result<Vec<Job>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Storage>();
+        let root = app.path().app_data_dir().map_err(|_| OPEN_ERROR)?;
+        dispatch(&state, root, action)
+    })
+    .await
+    .map_err(|_| OPEN_ERROR.to_string())?
+}
+
+fn dispatch(
+    state: &Storage,
+    root: PathBuf,
+    action: Action,
+) -> std::result::Result<Vec<Job>, String> {
+    let mut guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+    if guard.is_none() {
+        let profile = if cfg!(test) {
+            "test-only"
+        } else if cfg!(debug_assertions) {
+            "development"
+        } else {
+            "desktop"
+        };
+        let mut key_failed = false;
+        let opened = Store::open(root.join(profile), |exists| {
+            let result = profile_key(profile, exists);
+            key_failed = result.is_err();
+            result
+        })
+        .map_err(|err| {
+            if key_failed {
+                KEY_ERROR
+            } else if err.to_string().starts_with("Close the other") {
+                "Close the other ApplyTrack window first."
+            } else {
+                OPEN_ERROR
+            }
+        })?;
+        *guard = Some(opened);
+    }
+    let store = guard.as_mut().ok_or(OPEN_ERROR)?;
+    const ARCHIVE_ERROR: &str = "Backup operation cancelled or failed. Check Zenity, the passphrase and the file. Exports need a new filename.";
+    match action {
+        Action::Export | Action::Import | Action::LocalRestore => {
+            store.archive(action).map_err(|_| ARCHIVE_ERROR)?
+        }
+        other => {
+            store
+                .daily()
+                .map_err(|_| "Daily snapshot failed. Check free space before retrying.")?;
+            if !matches!(other, Action::Load) {
+                store
+                    .change(other)
+                    .map_err(|_| "Job could not be saved. Check fields, dates and disk space.")?;
+            }
+        }
+    }
+    store.jobs().map_err(|_| OPEN_ERROR.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "Requires a disposable Secret Service session"]
+    fn keyring_restart() {
+        assert_eq!(
+            std::env::var("APPLYTRACK_TEST_KEYRING").as_deref(),
+            Ok("isolated")
+        );
+        let root = tempfile::tempdir().unwrap();
+        let state = Storage::default();
+        let jobs = dispatch(&state, root.path().into(), add()).unwrap();
+        drop(state);
+        let loaded = dispatch(&Storage::default(), root.path().into(), Action::Load).unwrap();
+        assert_eq!(loaded, jobs);
+    }
+
+    fn add() -> Action {
+        Action::Add {
+            company: "Synthetic Company".into(),
+            title: "Designer".into(),
+            status: "Applied".into(),
+            date: "2026-12-01".into(),
+        }
+    }
+    #[test]
+    fn restart_history_trash_and_recovery() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let profile = tmp.path().join("original");
+        let open = || Store::open(profile.clone(), |_| Ok("test-only-key".into()));
+        let mut db = open()?;
+        db.change(add())?;
+        let id = db.jobs()?[0].id.clone();
+        db.change(Action::Status {
+            id: id.clone(),
+            status: "Interview".into(),
+            date: String::new(),
+        })?;
+        db.change(Action::Trash {
+            id: id.clone(),
+            deleted: true,
+        })?;
+        assert!(open().is_err());
+        drop(db);
+        let mut db = open()?;
+        assert!(db.jobs()?[0].deleted);
+        db.change(Action::Trash { id, deleted: false })?;
+        assert_eq!(db.jobs()?[0].history.len(), 4);
+        assert!(!fs::read(profile.join("jobs.db"))?.starts_with(b"SQLite format"));
+        let archive = tmp.path().join("backup");
+        snapshot(&db.db, &archive, "independent test passphrase")?;
+        let mut clean = Store::open(tmp.path().join("clean"), |_| Ok("another key".into()))?;
+        clean.restore(&connect(&archive, "independent test passphrase", true)?)?;
+        assert_eq!(clean.jobs()?, db.jobs()?);
+        clean.change(add())?;
+        let original = clean.jobs()?;
+        assert!(clean
+            .restore(&connect(&archive, "incorrect", true)?)
+            .is_err());
+        let mut bytes = fs::read(&archive)?;
+        bytes[4200] ^= 1;
+        fs::write(&archive, bytes)?;
+        assert!(clean
+            .restore(&connect(&archive, "independent test passphrase", true)?)
+            .is_err());
+        assert_eq!(clean.jobs()?, original);
+        Ok(())
+    }
+    #[test]
+    fn invalid_data_is_atomic() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut job = add();
+        if let Action::Add { date, .. } = &mut job {
+            *date = "2026-02-30".into()
+        }
+        assert!(store.change(job).is_err());
+        assert!(store.jobs()?.is_empty());
+        Ok(())
+    }
+}

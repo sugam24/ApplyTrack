@@ -69,3 +69,22 @@ it("opens, saves and searches using keyboard shortcuts", async () => {
   await new Promise(requestAnimationFrame);
   expect(document.activeElement).toBe(screen.getByLabelText("Search jobs"));
 });
+
+it("moves jobs to trash and restores their history", () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  fireEvent.change(screen.getByLabelText("Company"), {
+    target: { value: "Sample" },
+  });
+  fireEvent.change(screen.getByLabelText("Role"), {
+    target: { value: "Researcher" },
+  });
+  fireEvent.click(screen.getByText("Save job"));
+  fireEvent.click(screen.getByText("Move to trash"));
+  expect(screen.queryByText("Sample")).toBeNull();
+  fireEvent.click(screen.getByText("Trash"));
+  fireEvent.click(screen.getByText("Restore"));
+  fireEvent.click(screen.getByText("Jobs"));
+  expect(screen.getByText("Restored")).toBeTruthy();
+  expect(screen.getByText("Moved to trash")).toBeTruthy();
+});

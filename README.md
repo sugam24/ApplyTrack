@@ -1,6 +1,6 @@
 # ApplyTrack
 
-Offline-first Linux application tracker under development. Use fictional jobs only. Reloading clears all jobs.
+Offline-first Linux application tracker under development. Desktop version 0.2.0 saves jobs locally in SQLCipher. The browser preview is temporary and loses all jobs when reloaded. Use fictional jobs while evaluating recovery.
 
 ## Launch the desktop app
 
@@ -9,8 +9,16 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.1.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.2.0_amd64.deb
 ```
+
+## Protect and recover your records
+
+Unlock your Linux login keyring when prompted. Only one instance can edit a profile. Release data lives under `$XDG_DATA_HOME/dev.applytrack.desktop/desktop/` (typically `~/.local/share/dev.applytrack.desktop/desktop/`). Debug builds use a separate development profile. If startup fails, close other instances, check free space and unlock Secret Service before retrying. Keep the database and original keyring together.
+
+In **Settings**, choose **Export encrypted backup**. Select a new file on another drive, then enter and confirm a unique recovery passphrase in the desktop prompt. Store it separately. Backups include jobs, trash and history. Theme preferences stay on this machine.
+
+Use **Restore portable backup** on a clean profile with the file and its recovery passphrase. Check the job counts before accepting replacement. **Restore local snapshot** requires the original profile key. Before replacing jobs, ApplyTrack saves a local copy of your current records. Local snapshots alone cannot recover from disk or keyring loss.
 
 ## Browser preview
 
@@ -21,7 +29,7 @@ Use Node 22.22+ and npm 11. Run `npm ci` on a clean checkout, then `npm run dev 
 Install a recent stable Rust toolchain including Cargo and the Ubuntu development packages.
 
 ```sh
-sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev libayatana-appindicator3-dev
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev zenity gnome-keyring librsvg2-dev libxdo-dev libayatana-appindicator3-dev
 npm run tauri dev
 ```
 
@@ -46,7 +54,7 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/*.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.2.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.

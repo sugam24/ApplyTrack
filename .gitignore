@@ -5,3 +5,8 @@ src-tauri/gen/
 .env*
 *.db*
 .native/
+*.atbackup
+*.log
+*.sqlite*
+exports/
+vault/

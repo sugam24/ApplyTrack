@@ -1,3 +1,4 @@
+mod storage;
 #[derive(serde::Serialize)]
 struct AppInfo {
     version: &'static str,
@@ -15,7 +16,9 @@ fn app_info() -> AppInfo {
 }
 
 fn smoke_test_enabled() -> bool {
-    std::env::args_os().nth(1).is_some_and(|arg| arg == "--smoke-test")
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--smoke-test")
 }
 
 #[tauri::command]
@@ -29,7 +32,12 @@ fn frontend_ready(window: tauri::WebviewWindow, version: String) -> Result<(), S
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_info, frontend_ready])
+        .manage(storage::Storage::default())
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            frontend_ready,
+            storage::records
+        ])
         .run(tauri::generate_context!())
         .expect("Unable to launch ApplyTrack");
 }
