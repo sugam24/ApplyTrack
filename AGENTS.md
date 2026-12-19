@@ -1,0 +1,1 @@
+Read README.md and docs/PROGRESS.md for launch steps and current limitations. Use synthetic fixtures. Keep database, credential and mail operations in Rust. Run npm test and npm run build after UI changes. Record native checks separately from browser checks.
