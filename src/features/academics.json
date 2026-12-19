@@ -1,0 +1,110 @@
+{
+  "University": {
+    "label": "University name",
+    "stages": ["Researching", "Shortlisted", "Applying"],
+    "links": [],
+    "fields": ["Country", "City", "Website", "Departments", "Notes"]
+  },
+  "Professor": {
+    "label": "Professor name",
+    "stages": [
+      "Shortlisted",
+      "Researching",
+      "Ready",
+      "Contacted",
+      "Awaiting response",
+      "Follow-up sent",
+      "Responded",
+      "Meeting",
+      "Interested",
+      "Encouraged to apply",
+      "Not interested",
+      "No response"
+    ],
+    "links": ["University"],
+    "fields": [
+      "Email addresses",
+      "Department",
+      "Research areas",
+      "Match rating",
+      "Lab URL",
+      "Faculty URL",
+      "Scholar URL",
+      "Intake",
+      "Priority",
+      "Funding",
+      "Accepting students",
+      "Next follow-up",
+      "Documents",
+      "Notes"
+    ]
+  },
+  "PhD": {
+    "label": "Program name",
+    "stages": [
+      "Shortlisted",
+      "Preparing",
+      "Submitted",
+      "Under review",
+      "Interview",
+      "Waitlisted",
+      "Admitted",
+      "Rejected",
+      "Accepted",
+      "Declined",
+      "Withdrawn"
+    ],
+    "links": ["University", "Professor"],
+    "fields": [
+      "Department",
+      "Intake",
+      "Portal URL",
+      "Application reference",
+      "Opening date",
+      "Priority deadline",
+      "Funding deadline",
+      "Submission deadline",
+      "Submitted on",
+      "Fee",
+      "Fee waiver",
+      "Tests",
+      "Funding details",
+      "Decision",
+      "Notes"
+    ]
+  },
+  "Scholarship": {
+    "label": "Award name",
+    "stages": [
+      "Discovered",
+      "Checking eligibility",
+      "Eligible",
+      "Preparing",
+      "Submitted",
+      "Under review",
+      "Shortlisted",
+      "Awarded",
+      "Rejected",
+      "Accepted",
+      "Declined",
+      "Expired"
+    ],
+    "links": ["University", "Professor", "PhD"],
+    "fields": [
+      "Award type",
+      "Sponsor",
+      "Official URL",
+      "Cycle",
+      "Eligibility",
+      "International applicants",
+      "Amount",
+      "Currency",
+      "Duration",
+      "Tuition",
+      "Stipend",
+      "Deadline",
+      "Expected result",
+      "Notes"
+    ]
+  }
+}

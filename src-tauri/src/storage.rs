@@ -1,3 +1,5 @@
+use crate::academic;
+const ACADEMICS: &str = include_str!("../migrations/003.sql");
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -67,7 +69,7 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
     Ok(())
 }
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, database version and file permissions. Keep the original files for recovery.";
@@ -76,6 +78,9 @@ const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, databas
 #[serde(tag = "kind")]
 pub enum Action {
     Load,
+    Academic {
+        record: academic::Record,
+    },
     Save {
         id: Option<String>,
         draft: Draft,
@@ -146,7 +151,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -154,6 +159,9 @@ fn verify(db: &Connection) -> Result<()> {
     let check: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if !valid || check != "ok" {
         return Err("Invalid database".into());
+    }
+    if version(db)? == 3 {
+        academic::list(db)?;
     }
     Ok(())
 }
@@ -163,6 +171,9 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
     verify(from)?;
     let tx = to.transaction()?;
     tx.execute_batch("DELETE FROM history; DELETE FROM jobs;")?;
+    if version(&tx)? == 3 {
+        tx.execute_batch("DELETE FROM academics;")?;
+    }
     let mut tables = vec![
         (
             "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid",
@@ -173,10 +184,20 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             "INSERT INTO history VALUES (?,?,?)",
         ),
     ];
-    if version(from)? == 2 {
+    if version(from)? >= 2 {
         tables.push((
             "SELECT job,field,value FROM job_details",
             "INSERT INTO job_details VALUES(?,?,?)",
+        ));
+    }
+    if version(from)? == 3 {
+        tables.push((
+            "SELECT id,kind,name,status,body,archived FROM academics ORDER BY rowid",
+            "INSERT INTO academics VALUES(?,?,?,?,?,?)",
+        ));
+        tables.push((
+            "SELECT source,target FROM academic_links ORDER BY rowid",
+            "INSERT INTO academic_links VALUES(?,?)",
         ));
     }
     for (select, insert) in tables {
@@ -201,8 +222,11 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
     {
         let mut archive = connect(tmp.path(), key, false)?;
         archive.execute_batch(SCHEMA)?;
-        if version(db)? == 2 {
+        if version(db)? >= 2 {
             archive.execute_batch(DETAILS)?;
+        }
+        if version(db)? == 3 {
+            archive.execute_batch(ACADEMICS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -235,20 +259,24 @@ impl Store {
             let tx = new.transaction()?;
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch(DETAILS)?;
+            tx.execute_batch(ACADEMICS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? == 1 {
+        if version(&db)? < 3 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v2-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v3-{}.db", Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
-            tx.execute_batch(DETAILS)?;
+            if version(&tx)? == 1 {
+                tx.execute_batch(DETAILS)?;
+            }
+            tx.execute_batch(ACADEMICS)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -295,6 +323,10 @@ impl Store {
     fn change(&mut self, action: Action) -> Result<()> {
         let tx = self.db.transaction()?;
         let (id, event) = match action {
+            Action::Academic { record } => {
+                academic::save(&tx, record)?;
+                return Ok(tx.commit()?);
+            }
             Action::Save { id, draft } => {
                 save(&tx, id, draft)?;
                 return Ok(tx.commit()?);
@@ -371,9 +403,11 @@ impl Store {
         let path = self
             .dir
             .join(format!("daily-{}.db", chrono::Local::now().date_naive()));
-        let count: i64 = self
-            .db
-            .query_row("SELECT count(*) FROM jobs", [], |r| r.get(0))?;
+        let count: i64 = self.db.query_row(
+            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM academics)",
+            [],
+            |r| r.get(0),
+        )?;
         if count > 0 && !path.try_exists()? {
             snapshot(&self.db, &path, &self.key)?;
         }
@@ -455,16 +489,26 @@ impl Store {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        dialog(&["--question","--title=Replace all jobs?",&format!("--text=Restore {} active jobs and {trash} trashed jobs? A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
+        let count = if version(&source)? == 3 {
+            academic::list(&source)?.len()
+        } else {
+            0
+        };
+        dialog(&["--question","--title=Replace all records?",&format!("--text=Replace ALL records with {} active jobs, {trash} trashed jobs and {count} academic records? A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
         self.restore(&source)
     }
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Workspace {
+    jobs: Vec<Job>,
+    academics: Vec<academic::Record>,
+}
 #[tauri::command]
 pub async fn records(
     app: tauri::AppHandle,
     action: Action,
-) -> std::result::Result<Vec<Job>, String> {
+) -> std::result::Result<Workspace, String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Storage>();
@@ -479,7 +523,7 @@ fn dispatch(
     state: &Storage,
     root: PathBuf,
     action: Action,
-) -> std::result::Result<Vec<Job>, String> {
+) -> std::result::Result<Workspace, String> {
     let mut guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
     if guard.is_none() {
         let profile = if cfg!(test) {
@@ -517,13 +561,16 @@ fn dispatch(
                 .daily()
                 .map_err(|_| "Daily snapshot failed. Check free space before retrying.")?;
             if !matches!(other, Action::Load) {
-                store
-                    .change(other)
-                    .map_err(|_| "Job could not be saved. Check fields, dates and disk space.")?;
+                store.change(other).map_err(|_| {
+                    "Record could not be saved. Check fields, dates and disk space."
+                })?;
             }
         }
     }
-    store.jobs().map_err(|_| OPEN_ERROR.to_string())
+    Ok(Workspace {
+        jobs: store.jobs().map_err(|_| OPEN_ERROR)?,
+        academics: academic::list(&store.db).map_err(|_| OPEN_ERROR)?,
+    })
 }
 
 #[cfg(test)]
@@ -544,6 +591,103 @@ mod tests {
         assert_eq!(loaded, jobs);
     }
 
+    fn academic_record(
+        kind: &str,
+        name: &str,
+        status: &str,
+        links: Vec<String>,
+    ) -> academic::Record {
+        academic::Record {
+            id: Uuid::new_v4().to_string(),
+            kind: kind.into(),
+            name: name.into(),
+            status: status.into(),
+            archived: false,
+            links,
+            body: Default::default(),
+        }
+    }
+
+    #[test]
+    fn academic_links_survive_restart_and_portable_restore() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let open = || Store::open(tmp.path().join("source"), |_| Ok("synthetic source".into()));
+        let mut store = open()?;
+        let university = academic_record("University", "Test University", "Shortlisted", vec![]);
+        let mut links = vec![university.id.clone()];
+        store.change(Action::Academic { record: university })?;
+        for n in 1..=5 {
+            let mut record = academic_record(
+                "Professor",
+                &format!("Professor {n}"),
+                "Interested",
+                vec![links[0].clone()],
+            );
+            record
+                .body
+                .fields
+                .insert("Funding".into(), "Unknown".into());
+            links.push(record.id.clone());
+            store.change(Action::Academic { record })?;
+        }
+        let mut program = academic_record("PhD", "Biology", "Preparing", links.clone());
+        program.body.checklist.push(academic::Item {
+            text: "Statement".into(),
+            done: true,
+        });
+        let program_id = program.id.clone();
+        store.change(Action::Academic { record: program })?;
+        store.change(Action::Academic {
+            record: academic_record("Scholarship", "Independent", "Discovered", vec![]),
+        })?;
+        let bad = academic_record("PhD", "Invalid", "Preparing", vec![program_id]);
+        assert!(store.change(Action::Academic { record: bad }).is_err());
+        drop(store);
+        let store = open()?;
+        let entries = academic::list(&store.db)?;
+        assert_eq!(entries.len(), 8);
+        assert!(entries[0].links.is_empty());
+        assert_eq!(entries[1].links, links);
+        assert!(entries[1].body.checklist[0].done);
+        store.daily()?;
+        let daily = store
+            .dir
+            .join(format!("daily-{}.db", chrono::Local::now().date_naive()));
+        assert!(daily.is_file());
+        let backup = tmp.path().join("academic.atbackup");
+        snapshot(&store.db, &backup, "synthetic export")?;
+        let mut dest = Store::open(tmp.path().join("restored"), |_| Ok("different key".into()))?;
+        dest.restore(&connect(&backup, "synthetic export", true)?)?;
+        assert_eq!(academic::list(&dest.db)?, entries);
+        Ok(())
+    }
+
+    #[test]
+    fn format_two_upgrade_preserves_job_details_and_restore_clears_academics() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let old = connect(&tmp.path().join("jobs.db"), "synthetic", false)?;
+        old.execute_batch(SCHEMA)?;
+        old.execute_batch(DETAILS)?;
+        save(&old, None, sample())?;
+        drop(old);
+        let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 3);
+        let jobs = store.jobs()?;
+        assert_eq!(jobs[0].details["jobId"], "TEST-42");
+        store.change(Action::Academic {
+            record: academic_record("Scholarship", "Grant", "Awarded", vec![]),
+        })?;
+        let file = fs::read_dir(tmp.path())?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v3-"))
+            .unwrap();
+        let source = connect(&file.path(), "synthetic", true)?;
+        assert_eq!(version(&source)?, 2);
+        store.restore(&source)?;
+        assert!(academic::list(&store.db)?.is_empty());
+        assert_eq!(store.jobs()?, jobs);
+        Ok(())
+    }
     fn add() -> Action {
         Action::Save {
             id: None,
@@ -610,7 +754,7 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 2);
+        assert_eq!(version(&store.db)?, 3);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
@@ -620,7 +764,7 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v2-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v3-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);

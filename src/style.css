@@ -302,3 +302,104 @@ small {
 td details p {
   white-space: pre-wrap;
 }
+.academic nav,
+.academic footer,
+.relations {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.academic nav {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.academic nav button {
+  font-size: 14px;
+  padding: 9px;
+}
+.academic > header {
+  margin: 24px 0 15px;
+}
+.academic h2 {
+  margin: 0;
+}
+.academic .tools {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.academic .tools input[type="search"] {
+  min-width: 150px;
+}
+.academic .inline {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.academic article {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.academic article header span,
+.relations button {
+  font-size: 13px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--wash);
+  color: var(--accent);
+}
+.academic article b {
+  font-size: 17px;
+}
+.academic article small {
+  margin-top: 4px;
+}
+.academic article footer {
+  margin-top: 14px;
+}
+.academic article footer button {
+  padding: 6px 10px;
+  font-size: 14px;
+  border-color: var(--line);
+}
+.academic article summary,
+.relations {
+  margin-top: 12px;
+}
+.academic fieldset {
+  border: none;
+  margin: 12px 0;
+  padding: 0;
+  min-width: 0;
+}
+.academic h3 {
+  font-size: 16px;
+  margin: 20px 0 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.academic .entry,
+.academic .options {
+  background: var(--bg);
+  padding: 10px 15px;
+  border-radius: 9px;
+  margin: 10px 0;
+}
+.academic .options {
+  max-height: 200px;
+  overflow: auto;
+}
+.academic .inline input:not([type="checkbox"]) {
+  flex: 1;
+  min-width: 0;
+}
+.academic form footer {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: -26px;
+  padding: 12px 0;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+.academic dialog {
+  width: min(720px, 95vw);
+}

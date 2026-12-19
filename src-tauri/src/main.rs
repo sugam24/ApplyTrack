@@ -1,3 +1,4 @@
+mod academic;
 mod storage;
 #[derive(serde::Serialize)]
 struct AppInfo {

@@ -9,3 +9,7 @@ Desktop storage now uses bundled SQLCipher with a random key in Linux Secret Ser
 ## 0.3.0
 
 Companies are grouped from active jobs. Renaming updates the selected active jobs and their histories in a single transaction. Job details store text references to submitted materials until document management is available. Papa Parse handles CSV mapping and preview locally. The Rust backend validates and commits each accepted batch atomically. Desktop CSV export uses a native file picker and refuses to overwrite files.
+
+## 0.4.0
+
+Academic tracking is a separate workspace within the existing desktop profile. University and professor records are reusable across programs and intakes. Program and intake are stored on each PhD application. Scholarships link optionally to a program through its application. Academic archiving is reversible and preserves relationships. Communication logs are manual and document fields are references until the encrypted vault ships.

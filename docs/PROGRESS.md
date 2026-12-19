@@ -28,8 +28,19 @@ Company directory and rename, editable job details, duplicate warnings, reapplic
 
 Nine frontend tests, five standard Rust tests, isolated keyring restart, Cargo check, production build and packaged startup passed. Tests cover two roles at one employer, repeated company job ID, normalized URLs, CSV round trips, batch rollback, migration and restore. The native file picker and a live user profile upgrade have not been exercised.
 
-## Next checks and roadmap
+## Academic tracking 0.4.0
 
-4. Add academic applications, outreach and scholarships, then tasks, calendar and encrypted documents.
-5. Test privacy exclusions with synthetic mail before introducing optional OAuth, synchronization, review and undo.
-6. Validate analytics, accessibility, upgrades and release packaging with large synthetic datasets.
+Universities, professors, PhD applications and scholarships share encrypted storage. Application checklists, recommendation dates, manual communication logs, archive and restore, linked faculty and independent awards are supported. No personal or mailbox data was used.
+
+Ten frontend tests and eight Rust tests passed, including the separate keyring test. The phase 4 scenario links five professors to one PhD application and creates a standalone scholarship. Synthetic storage tests cover reopening, backup and restore, rejection of invalid links and upgrading a format 2 database containing job details. Cargo check, production build and packaged startup passed.
+
+## V1 progress
+
+Five of eleven blueprint phases (0 through 4) meet their core demonstration checks locally. This is approximately 45% by count. Phase sizes differ. Manual installation, a real profile upgrade and full interactive desktop testing remain outstanding.
+
+5. Dashboard, tasks, calendar, encrypted documents and notifications.
+6. Privacy rules and synthetic simulator.
+7. Gmail OAuth and offline sync with a test account.
+8. Classification, matching, historical preview, review and undo.
+9. Analytics, accessibility, preferences and onboarding.
+10. Release packaging, upgrade testing and documentation.

@@ -11,3 +11,9 @@ For a future upgrade, add a numbered migration, retain a verified pre-upgrade sn
 Version 0.3.0 runs migration 002 to add optional job fields in a separate table keyed by job UUID and field name. A verified, encrypted format 1 snapshot is created before opening the upgrade transaction. Existing job and history rows remain unchanged. New databases run both migrations during initial setup.
 
 Format 2 snapshots preserve the new details. Restoring a format 1 archive replaces jobs and history and clears any previous details through cascading deletion. A verified local snapshot is created before either restore. Unsupported versions are rejected.
+
+## Storage format 3
+
+Version 0.4.0 creates academics and academic_links. Academic records have UUIDs, type, name, stage, archive flag and a typed JSON body. Links use foreign keys and a unique source and target pair. A PhD application requires one university. A scholarship may have no links. The shared academic configuration defines fields, stages and allowed target types. Treat changes to those persisted names as schema changes.
+
+Existing formats 1 and 2 are verified and copied to an encrypted before-v3 snapshot before the upgrade transaction. Format 1 runs both missing migrations. New snapshots include archived academic records and links. Older backups replace the entire workspace, including removal of current academic records. Restore requires confirmation and creates a pre-restore snapshot.

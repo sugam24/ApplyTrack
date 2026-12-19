@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  GraduationCap,
   BriefcaseBusiness,
   LayoutDashboard,
   Settings,
@@ -24,11 +25,13 @@ import {
   type Draft,
   type Job,
 } from "./features/jobs";
+import Academics, { type Academic } from "./features/Academics";
 import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
   Jobs: BriefcaseBusiness,
   Companies: Building2,
+  Academics: GraduationCap,
   CSV: FileSpreadsheet,
   Trash: Trash2,
   Settings,
@@ -49,6 +52,16 @@ export default function App() {
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "System");
   const [runtime, setRuntime] = useState("Browser preview");
   const native = isTauri();
+  const [academics, setAcademics] = useState<Academic[]>([]);
+  async function saveAcademic(record: Academic) {
+    if (native) return run({ kind: "Academic", record });
+    setAcademics((prev) =>
+      prev.some((a) => a.id === record.id)
+        ? prev.map((a) => (a.id === record.id ? record : a))
+        : [record, ...prev],
+    );
+    return true;
+  }
   const [records, setRecords] = useState<Job[]>([]);
   const [ready, setReady] = useState(!native);
   const [busy, setBusy] = useState(false);
@@ -61,8 +74,12 @@ export default function App() {
     setBusy(true);
     message("");
     try {
-      const data = await invoke<Job[]>("records", { action });
-      setRecords(data);
+      const data = await invoke<{ jobs: Job[]; academics: Academic[] }>(
+        "records",
+        { action },
+      );
+      setRecords(data.jobs);
+      setAcademics(data.academics);
       setReady(true);
       if (action.kind === "Export")
         message("Encrypted backup verified and saved.");
@@ -170,6 +187,19 @@ export default function App() {
         .catch(() => message("Desktop info unavailable. Please restart."));
     function shortcut(e: KeyboardEvent) {
       if (!e.ctrlKey) return;
+      if (document.querySelector(".academic dialog[open]")) return;
+      const academicSearch = document.getElementById(
+        "search-academic",
+      ) as HTMLInputElement | null;
+      if (academicSearch && ["n", "k"].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === "n") document.getElementById("add-academic")?.click();
+        else {
+          academicSearch.focus();
+          academicSearch.select();
+        }
+        return;
+      }
       if (dialog.current?.open) {
         if (e.key === "Enter")
           dialog.current.querySelector("form")?.requestSubmit();
@@ -195,7 +225,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready || !native || !records.length) return;
+    if (!ready || !native || (!records.length && !academics.length)) return;
     const timer = window.setInterval(
       () => {
         void run({ kind: "Load" });
@@ -203,7 +233,7 @@ export default function App() {
       60 * 60 * 1000,
     );
     return () => window.clearInterval(timer);
-  }, [ready, native, records.length]);
+  }, [ready, native, records.length, academics.length]);
 
   function navigate(next: Page, status = "") {
     setPage(next);
@@ -256,28 +286,37 @@ export default function App() {
       <main>
         <header>
           <h1>{page}</h1>
-          <button
-            id="add-job"
-            disabled={!ready || busy}
-            className="primary"
-            onClick={() => openJob()}
-          >
-            <Plus /> Add job
-          </button>
+          {page !== "Academics" && (
+            <button
+              id="add-job"
+              disabled={!ready || busy}
+              className="primary"
+              onClick={() => openJob()}
+            >
+              <Plus /> Add job
+            </button>
+          )}
         </header>
         <p>
           {native
             ? ready
               ? "Encrypted on this device"
               : "Opening encrypted storage"
-            : "Practice mode · Jobs disappear when you reload or close the browser."}
+            : "Practice mode · Records disappear when you reload or close the browser."}
         </p>
         {busy && <p role="status">Working… Check for a desktop prompt.</p>}
         {notice && <p role="status">{notice}</p>}
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
         )}
-        {!ready ? null : page === "CSV" ? (
+        {!ready ? null : page === "Academics" ? (
+          <Academics
+            entries={academics}
+            save={saveAcademic}
+            busy={busy}
+            notice={notice}
+          />
+        ) : page === "CSV" ? (
           <Csv
             jobs={jobs}
             busy={busy}
@@ -347,10 +386,10 @@ export default function App() {
               <>
                 <h2>Backups and recovery</h2>
                 <p>
-                  Export jobs, trash and history to a new file on another drive.
-                  Choose a unique recovery passphrase of at least 12 characters
-                  and store it separately. Losing it makes that export
-                  unreadable.
+                  Export academic records, jobs, trash and history to a new file
+                  on another drive. Choose a unique recovery passphrase of at
+                  least 12 characters and store it separately. Losing it makes
+                  that export unreadable.
                 </p>
                 <button
                   disabled={busy}

@@ -2,6 +2,7 @@
 import { beforeEach, it, expect, afterEach } from "vitest";
 import {
   cleanup,
+  within,
   fireEvent,
   screen,
   render,
@@ -150,3 +151,69 @@ it("previews a mapped CSV, skips invalid and duplicate rows and imports selected
   expect(await screen.findByText("Developer")).toBeTruthy();
   expect(screen.getAllByText("Edit")).toHaveLength(1);
 });
+
+it("links five professors to a PhD, edits its checklist and tracks an independent award", async () => {
+  render(<App />);
+  const click = (text: string | RegExp) =>
+    fireEvent.click(screen.getByText(text));
+  const fill = (label: string, value: string) =>
+    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText(label), {
+      target: { value },
+    });
+  async function save(kind: string) {
+    click("Save " + kind);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  click("Academics");
+  click("Add university");
+  fill("University name", "Example College");
+  await save("university");
+  click(/^Professors ·/);
+  for (let i = 1; i <= 5; i++) {
+    click("Add professor");
+    fill("Professor name", "Faculty " + i);
+    if (i === 1) {
+      fill("Stage", "Interested");
+      fill("Funding", "Unknown");
+      click(/Log communication/);
+      fill("Contact date", "2026-12-12");
+      fill("Contact type", "Reply");
+    }
+    await save("professor");
+  }
+  expect(screen.getByText(/Last reply 2026-12-12/)).toBeTruthy();
+  click(/^PhD applications ·/);
+  click("Add PhD application");
+  fill("Program name", "Physics");
+  const university = screen.getByLabelText("University") as HTMLSelectElement;
+  fill("University", university.options[1].value);
+  for (let i = 1; i <= 5; i++)
+    fireEvent.click(screen.getByLabelText(new RegExp("Faculty " + i)));
+  click(/Add checklist item/);
+  fill("Item 1", "Transcript");
+  click(/Add recommender/);
+  fill("Recommender", "Dr Sample");
+  fill("Invited", "2026-10-01");
+  await save("PhD application");
+  expect(screen.getAllByText(/^Faculty /)).toHaveLength(5);
+  click(/Checklist ·/);
+  fireEvent.click(screen.getByLabelText("Transcript"));
+  expect(screen.getByText(/1\/1 complete/)).toBeTruthy();
+  click("View and edit");
+  expect((screen.getByLabelText("Invited") as HTMLInputElement).value).toBe(
+    "2026-10-01",
+  );
+  await save("PhD application");
+  click(/^Scholarships ·/);
+  click("Add scholarship");
+  fill("Award name", "Independent Award");
+  fill("Deadline", "2027-05-01");
+  await save("scholarship");
+  expect(screen.getByText("Independent Award")).toBeTruthy();
+  expect(screen.queryByText("Physics")).toBeNull();
+  click("Archive");
+  fireEvent.click(screen.getByLabelText("Archived"));
+  click("Restore");
+  fireEvent.click(screen.getByLabelText("Archived"));
+  expect(screen.getByText("Independent Award")).toBeTruthy();
+}, 15000);
