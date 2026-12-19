@@ -1,3 +1,5 @@
+use crate::privacy;
+const PRIVACY: &str = include_str!("../migrations/005.sql");
 use crate::organizer;
 const ORGANIZER: &str = include_str!("../migrations/004.sql");
 use crate::academic;
@@ -172,7 +174,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -183,8 +185,11 @@ fn verify(db: &Connection) -> Result<()> {
     }
     if version(db)? >= 3 {
         academic::list(db)?;
-        if version(db)? == 4 {
+        if version(db)? >= 4 {
             organizer::verify(db)?;
+            if version(db)? == 5 {
+                privacy::load(db)?;
+            }
         }
     }
     Ok(())
@@ -198,7 +203,7 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
     if version(&tx)? >= 3 {
         tx.execute_batch("DELETE FROM academics;")?;
     }
-    if version(&tx)? == 4 {
+    if version(&tx)? >= 4 {
         tx.execute_batch("DELETE FROM planner; DELETE FROM documents;")?;
     }
     let mut tables = vec![
@@ -227,7 +232,7 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             "INSERT INTO academic_links VALUES(?,?)",
         ));
     }
-    if version(from)? == 4 {
+    if version(from)? >= 4 {
         tables.extend([
             (
                 "SELECT id,body FROM planner",
@@ -242,6 +247,13 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
                 "INSERT INTO document_links VALUES(?,?)",
             ),
         ]);
+    }
+    if version(from)? == 5 {
+        tx.execute("DELETE FROM privacy_rules", [])?;
+        tables.push((
+            "SELECT id,policy FROM privacy_rules",
+            "INSERT INTO privacy_rules VALUES(?,?)",
+        ));
     }
     for (select, insert) in tables {
         let mut source = from.prepare(select)?;
@@ -271,15 +283,18 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         if version(db)? >= 3 {
             archive.execute_batch(ACADEMICS)?;
         }
-        if version(db)? == 4 {
+        if version(db)? >= 4 {
             archive.execute_batch(ORGANIZER)?;
+        }
+        if version(db)? == 5 {
+            archive.execute_batch(PRIVACY)?;
         }
         replace(db, &mut archive)?;
     }
     verify(&connect(tmp.path(), key, true)?)?;
     tmp.as_file().sync_all()?;
     tmp.persist_noclobber(path)?;
-    if version(db)? == 4 {
+    if version(db)? >= 4 {
         db.execute(
             "INSERT OR REPLACE INTO backup_status VALUES(1,CURRENT_TIMESTAMP)",
             [],
@@ -313,16 +328,17 @@ impl Store {
             tx.execute_batch(DETAILS)?;
             tx.execute_batch(ACADEMICS)?;
             tx.execute_batch(ORGANIZER)?;
+            tx.execute_batch(PRIVACY)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 4 {
+        if version(&db)? < 5 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v4-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v5-{}.db", Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
@@ -332,7 +348,10 @@ impl Store {
             if version(&tx)? == 2 {
                 tx.execute_batch(ACADEMICS)?;
             }
-            tx.execute_batch(ORGANIZER)?;
+            if version(&tx)? == 3 {
+                tx.execute_batch(ORGANIZER)?;
+            }
+            tx.execute_batch(PRIVACY)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -485,7 +504,7 @@ impl Store {
             .dir
             .join(format!("daily-{}.db", chrono::Local::now().date_naive()));
         let count: i64 = self.db.query_row(
-            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM academics)+(SELECT count(*) FROM planner)+(SELECT count(*) FROM documents)",
+            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM academics)+(SELECT count(*) FROM planner)+(SELECT count(*) FROM documents)+(SELECT count(*) FROM privacy_rules)",
             [],
             |r| r.get(0),
         )?;
@@ -575,7 +594,7 @@ impl Store {
         } else {
             0
         };
-        let (tasks, docs) = if version(&source)? == 4 {
+        let (tasks, docs) = if version(&source)? >= 4 {
             (
                 organizer::plan(&source)?.tasks.len(),
                 organizer::documents(&source)?.len(),
@@ -583,9 +602,47 @@ impl Store {
         } else {
             (0, 0)
         };
-        dialog(&["--question","--title=Replace all records?",&format!("--text=Replace ALL records with {} active jobs, {trash} trashed jobs, {count} academic records, {tasks} manual tasks and {docs} documents? A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
+        let privacy_notice = if version(&source)? == 5 {
+            "This also replaces your email privacy rules."
+        } else {
+            "Your current email privacy rules will be kept."
+        };
+        dialog(&["--question","--title=Replace all records?",&format!("--text=Replace ALL records with {} active jobs, {trash} trashed jobs, {count} academic records, {tasks} manual tasks and {docs} documents? {privacy_notice} A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
         self.restore(&source)
     }
+}
+
+// Keep contact lists out of unrelated workspace responses.
+#[tauri::command]
+pub async fn privacy_rules(
+    app: tauri::AppHandle,
+    update: Option<privacy::Policy>,
+) -> std::result::Result<privacy::Policy, String> {
+    if crate::smoke_test_enabled() {
+        return if update.is_none() {
+            Ok(privacy::Policy::default())
+        } else {
+            Err("Startup check is read-only.".into())
+        };
+    }
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Storage>();
+        let guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+        let store = guard.as_ref().ok_or(OPEN_ERROR)?;
+        if let Some(policy) = update {
+            policy.validate()?;
+            store
+                .daily()
+                .map_err(|_| "Could not verify the daily snapshot.")?;
+            policy
+                .save(&store.db)
+                .map_err(|_| "Unable to save privacy rules.")?;
+        }
+        privacy::load(&store.db).map_err(|_| "Unable to load privacy rules.".to_string())
+    })
+    .await
+    .map_err(|_| OPEN_ERROR.to_string())?
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -775,7 +832,7 @@ mod tests {
         save(&old, None, sample())?;
         drop(old);
         let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 4);
+        assert_eq!(version(&store.db)?, 5);
         let jobs = store.jobs()?;
         assert_eq!(jobs[0].details["jobId"], "TEST-42");
         store.change(Action::Academic {
@@ -783,7 +840,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v4-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -835,6 +892,44 @@ mod tests {
         corrupt.execute("UPDATE documents SET content=x'1234'", [])?;
         assert!(clean.restore(&corrupt).is_err());
         assert_eq!(organizer::documents(&clean.db)?, docs);
+        Ok(())
+    }
+    #[test]
+    fn privacy_round_trip_and_format_four_upgrade() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("profile");
+        fs::create_dir(&dir)?;
+        let old = connect(&dir.join("jobs.db"), "synthetic", false)?;
+        for migration in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER] {
+            old.execute_batch(migration)?;
+        }
+        save(&old, None, sample())?;
+        drop(old);
+        let open = || Store::open(dir.clone(), |_| Ok("synthetic".into()));
+        let store = open()?;
+        assert_eq!(version(&store.db)?, 5);
+        assert_eq!(store.jobs()?.len(), 1);
+        let mut config = serde_json::to_value(privacy::load(&store.db)?)?;
+        config["blocked"] = serde_json::json!(["do-not-read@example.test"]);
+        config["mode"] = serde_json::json!("Strict");
+        let policy: privacy::Policy = serde_json::from_value(config.clone())?;
+        policy.save(&store.db)?;
+        drop(store);
+        let mut store = open()?;
+        assert_eq!(serde_json::to_value(privacy::load(&store.db)?)?, config);
+        let archive = root.path().join("private.atbackup");
+        snapshot(&store.db, &archive, "portable test")?;
+        let mut clean = Store::open(root.path().join("new"), |_| Ok("different key".into()))?;
+        clean.restore(&connect(&archive, "portable test", true)?)?;
+        assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
+        let older = fs::read_dir(&dir)?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
+            .unwrap();
+        let source = connect(&older.path(), "synthetic", true)?;
+        assert_eq!(version(&source)?, 4);
+        store.restore(&source)?;
+        assert_eq!(serde_json::to_value(privacy::load(&store.db)?)?, config);
         Ok(())
     }
     fn add() -> Action {
@@ -903,7 +998,7 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 4);
+        assert_eq!(version(&store.db)?, 5);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
@@ -913,7 +1008,7 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v4-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);

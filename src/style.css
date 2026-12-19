@@ -507,3 +507,48 @@ td details p {
   max-height: 240px;
   overflow: auto;
 }
+.privacy section {
+  margin-bottom: 20px;
+}
+.privacy header,
+.privacy footer,
+.privacy h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.privacy h2 {
+  margin: 0;
+}
+.privacy fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.privacy footer {
+  margin-top: 16px;
+}
+.privacy summary {
+  font-size: 15px;
+}
+.privacy .verdict {
+  margin-top: 16px;
+  padding: 16px;
+  background: var(--wash);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.privacy .verdict b {
+  font-size: 18px;
+}
+.privacy p {
+  overflow-wrap: anywhere;
+}
+.privacy textarea {
+  resize: vertical;
+}
+.privacy button:not(.primary) {
+  border-color: var(--line);
+}

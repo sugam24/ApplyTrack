@@ -1,5 +1,6 @@
 mod academic;
 mod organizer;
+mod privacy;
 mod storage;
 #[derive(serde::Serialize)]
 struct AppInfo {
@@ -39,6 +40,8 @@ fn main() {
             app_info,
             frontend_ready,
             storage::records,
+            privacy::simulate_privacy,
+            storage::privacy_rules,
             storage::export_csv
         ])
         .build(tauri::generate_context!())

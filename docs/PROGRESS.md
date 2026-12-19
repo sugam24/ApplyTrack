@@ -40,11 +40,16 @@ Dashboard agenda filters, task and interview scheduling, calendar views, editabl
 
 Live desktop notification delivery, interactive drag and drop, external viewer behavior and upgrades of a personal profile remain unverified. Reminders rely on manually logged communication until Gmail integration. Snapshot retention is manual.
 
+## Email privacy 0.6.0
+
+The desktop Privacy page edits encrypted rules and simulates decisions using synthetic metadata. The Rust gate checks each message individually and gives exclusions priority over approval. The mock transport observed zero body requests for bank domains, OTPs, protected conversations and blocked recipients in all three modes. One-time approval is bound to the reviewed message. Gmail remains disconnected.
+
+Seventeen frontend tests and seventeen Rust tests passed, counting the separate disposable keyring test. Coverage includes domain boundaries, protected To/Cc/Bcc, rule changes before a request, redacted results, format 4 upgrade and encrypted policy recovery. Cargo check, the production build and all ten simulator examples through the packaged desktop app passed. The simulator does not validate live Gmail parsing or integration.
+
 ## V1 progress
 
-Six of eleven blueprint phases (0 through 5) meet their core demonstration checks locally. This is approximately 55% by phase count. Phase sizes differ.
+Seven of eleven blueprint phases (0 through 6) meet their core demonstration checks locally. This is approximately 64% by phase count. Phase sizes differ.
 
-6. Privacy rules and synthetic simulator.
 7. Gmail OAuth and offline sync with a test account.
 8. Classification, matching, historical preview, review and undo.
 9. Analytics, accessibility, preferences and onboarding.

@@ -21,3 +21,7 @@ Existing formats 1 and 2 are verified and copied to an encrypted before-v3 snaps
 ## Storage format 4
 
 Migration 004 adds a typed planner payload, document content keyed by SHA-256, exact-version record links and a local backup verification timestamp. Formats 1 through 3 receive a verified pre-upgrade snapshot. Restoring older formats clears the planner and documents after confirmation and a safety snapshot. Format 4 archive validation checks each document digest, record references and task data before replacement. The local verification timestamp describes snapshots or exports created here and is excluded from portable archives.
+
+## Storage format 5
+
+Migration 005 adds the single privacy_rules policy row. A verified encrypted snapshot precedes the upgrade. Rules are validated on save, load and archive verification. Format 5 archives replace privacy rules, including a return to defaults if no custom rules were saved. Older archives preserve the current policy because they have no privacy settings. The restore prompt identifies which behavior applies. Simulation inputs, decisions and message contents are never part of this table.

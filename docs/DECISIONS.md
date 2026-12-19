@@ -17,3 +17,9 @@ Academic tracking is a separate workspace within the existing desktop profile. U
 ## 0.5.0
 
 Store document bytes inside SQLCipher so a consistent snapshot includes the vault. Restrict imports to 20 MB per document. Keep reminders derived from job and academic records and persist user overrides, manual tasks and notification receipts. Timed tasks keep UTC and the original zone. Calendar dates remain local dates. Generic libnotify messages are optional. Closing ApplyTrack stops reminder checks.
+
+## 0.6.0
+
+The desktop simulator passes metadata to one Rust decision function. Rules and approvals are loaded only on the Privacy page. A counter implements the transport during simulation. The only permitted transport operation targets an individual message ID. History windows use inclusive local dates. Unfamiliar candidates require review in Balanced mode. Explicitly selecting Automatic broadens the relevant candidates without overriding exclusions.
+
+Before real integration, validate provider metadata and sender identity, bind identifiers to the account, and recheck the latest saved policy immediately before each read. Simulation metadata and one-time choices are transient. No live mailbox actions are present.

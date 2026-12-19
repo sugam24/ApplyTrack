@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  ShieldCheck,
   CalendarDays,
   Files,
   GraduationCap,
@@ -31,6 +32,7 @@ import Academics, { type Academic } from "./features/Academics";
 import Planner, { Summary } from "./features/Planner";
 import Vault, { type Doc } from "./features/Vault";
 import { initial, schedule, dueIds, type Plan } from "./features/schedule";
+import Privacy, { checkPrivacyBridge } from "./features/Privacy";
 import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
@@ -41,6 +43,7 @@ const pages = {
   Documents: Files,
   CSV: FileSpreadsheet,
   Trash: Trash2,
+  Privacy: ShieldCheck,
   Settings,
 };
 type Page = keyof typeof pages;
@@ -245,9 +248,10 @@ export default function App() {
   useEffect(() => {
     if (isTauri())
       invoke<AppInfo>("app_info")
-        .then((info) => {
+        .then(async (info) => {
           setRuntime(info.platform + " · v" + info.version);
           if (info.smoke_test) {
+            await checkPrivacyBridge();
             return invoke("frontend_ready", { version: info.version });
           }
           void run({ kind: "Load" });
@@ -383,7 +387,9 @@ export default function App() {
       <main>
         <header>
           <h1>{page}</h1>
-          {!["Academics", "Calendar", "Documents"].includes(page) && (
+          {!["Academics", "Calendar", "Documents", "Privacy"].includes(
+            page,
+          ) && (
             <button
               id="add-job"
               disabled={!ready || busy}
@@ -406,7 +412,16 @@ export default function App() {
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
         )}
-        {!ready ? null : page === "Calendar" ? (
+        {!ready ? null : page === "Privacy" ? (
+          native ? (
+            <Privacy />
+          ) : (
+            <section className="pad">
+              Open the desktop app to configure privacy rules and run the
+              offline Rust simulator.
+            </section>
+          )
+        ) : page === "Calendar" ? (
           <Planner
             events={events}
             plan={plan}
@@ -501,10 +516,10 @@ export default function App() {
               <>
                 <h2>Backups and recovery</h2>
                 <p>
-                  Export documents, tasks, academic records, jobs, trash and
-                  history to a new file on another drive. Choose a unique
-                  recovery passphrase of at least 12 characters and store it
-                  separately. Losing it makes that export unreadable.
+                  Export privacy rules, documents, tasks, academic records,
+                  jobs, trash and history to a new file on another drive. Choose
+                  a unique recovery passphrase of at least 12 characters and
+                  store it separately. Losing it makes that export unreadable.
                 </p>
                 <button
                   disabled={busy}
