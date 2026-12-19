@@ -217,3 +217,27 @@ it("links five professors to a PhD, edits its checklist and tracks an independen
   fireEvent.click(screen.getByLabelText("Archived"));
   expect(screen.getByText("Independent Award")).toBeTruthy();
 }, 15000);
+
+it("drills into a dashboard count, completes a task and navigates calendar views", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByText("Calendar"));
+  fireEvent.click(screen.getByText(/Add task/));
+  fireEvent.change(screen.getByLabelText("Task title"), {
+    target: { value: "Prepare transcript" },
+  });
+  fireEvent.click(screen.getByText("Save task"));
+  await screen.findByText("Prepare transcript");
+  fireEvent.click(screen.getByText("Overview"));
+  fireEvent.click(screen.getByRole("button", { name: /1 Today/ }));
+  expect(screen.getByText("Prepare transcript")).toBeTruthy();
+  fireEvent.click(screen.getByText("Done"));
+  expect(screen.queryByText("Prepare transcript")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Filter agenda"), {
+    target: { value: "Completed" },
+  });
+  expect(screen.getByText("Prepare transcript")).toBeTruthy();
+  fireEvent.click(screen.getByText("Week"));
+  expect(screen.getByText("Mon")).toBeTruthy();
+  fireEvent.click(screen.getByText("Month"));
+  expect(screen.getByText("Sun")).toBeTruthy();
+});

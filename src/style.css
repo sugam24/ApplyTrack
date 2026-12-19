@@ -403,3 +403,107 @@ td details p {
 .academic dialog {
   width: min(720px, 95vw);
 }
+.pad,
+.vault article,
+.planner article {
+  padding: 20px;
+}
+.planner nav,
+.counts,
+.planner article {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.counts button {
+  flex: 1;
+  min-width: 105px;
+  flex-direction: column;
+  padding: 16px 10px;
+  gap: 2px;
+  font-size: 14px;
+}
+.counts b {
+  font-size: 24px;
+}
+.counts button:first-child b {
+  color: light-dark(#ac3939, #ff9d95);
+}
+.planner header,
+.planner .tools {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.planner header {
+  margin-bottom: 16px;
+}
+.planner article,
+.vault article {
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+}
+.planner article button,
+.planner .tools button,
+.vault article button {
+  border-color: var(--line);
+  font-size: 13px;
+  padding: 7px 10px;
+}
+.rules,
+.vault details {
+  margin: 16px 0;
+}
+.rules summary,
+.vault summary {
+  font-size: 15px;
+}
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding: 12px;
+  gap: 4px;
+}
+.calendar button {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 80px;
+  background: var(--bg);
+  padding: 7px;
+}
+.calendar b {
+  font-size: 13px;
+}
+.calendar small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+  text-align: left;
+  color: var(--accent);
+}
+.calendar button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.calendar button.today {
+  background: var(--wash);
+}
+.drop {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.drop input {
+  max-width: 100%;
+  margin: 12px 0;
+}
+.vault .options {
+  max-height: 240px;
+  overflow: auto;
+}

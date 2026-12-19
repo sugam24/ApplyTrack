@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  CalendarDays,
+  Files,
   GraduationCap,
   BriefcaseBusiness,
   LayoutDashboard,
@@ -26,12 +28,17 @@ import {
   type Job,
 } from "./features/jobs";
 import Academics, { type Academic } from "./features/Academics";
+import Planner, { Summary } from "./features/Planner";
+import Vault, { type Doc } from "./features/Vault";
+import { initial, schedule, dueIds, type Plan } from "./features/schedule";
 import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
   Jobs: BriefcaseBusiness,
   Companies: Building2,
   Academics: GraduationCap,
+  Calendar: CalendarDays,
+  Documents: Files,
   CSV: FileSpreadsheet,
   Trash: Trash2,
   Settings,
@@ -63,6 +70,43 @@ export default function App() {
     return true;
   }
   const [records, setRecords] = useState<Job[]>([]);
+  const [verified, lastBackup] = useState<string | null>(null);
+  const [plan, setPlan] = useState<Plan>(initial);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [agenda, setAgenda] = useState("");
+  const [now, tick] = useState(() => new Date());
+  const targets = new Map<string, string>();
+  for (const j of records)
+    targets.set(
+      j.id,
+      j.company + " · " + j.title + (j.deleted ? " (trash)" : ""),
+    );
+  for (const a of academics)
+    targets.set(
+      a.id,
+      a.kind +
+        " · " +
+        a.name +
+        (a.body.fields.Intake ? " · " + a.body.fields.Intake : "") +
+        (a.archived ? " (archived)" : ""),
+    );
+  const professors = academics.filter(
+    (a) => a.kind === "Professor" && !a.archived,
+  );
+  const recent = professors
+    .flatMap((a) =>
+      a.body.contacts
+        .filter((c) => c.direction === "Reply")
+        .map((c) => ({ name: a.name, ...c })),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 5);
+  const events = schedule(plan, records, academics, now);
+  async function savePlan(next: Plan) {
+    if (native) return run({ kind: "Plan", plan: next });
+    setPlan(next);
+    return true;
+  }
   const [ready, setReady] = useState(!native);
   const [busy, setBusy] = useState(false);
   const [notice, message] = useState("");
@@ -74,11 +118,17 @@ export default function App() {
     setBusy(true);
     message("");
     try {
-      const data = await invoke<{ jobs: Job[]; academics: Academic[] }>(
-        "records",
-        { action },
-      );
+      const data = await invoke<{
+        jobs: Job[];
+        academics: Academic[];
+        plan: Plan;
+        documents: Doc[];
+        verified: string | null;
+      }>("records", { action });
       setRecords(data.jobs);
+      setPlan(data.plan);
+      lastBackup(data.verified);
+      setDocs(data.documents);
       setAcademics(data.academics);
       setReady(true);
       if (action.kind === "Export")
@@ -89,13 +139,31 @@ export default function App() {
         );
       return true;
     } catch (error) {
-      message(String(error));
+      message(
+        action.kind === "Notify"
+          ? "Desktop notification failed. Check notification settings and libnotify-bin."
+          : String(error),
+      );
       return false;
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
+  useEffect(() => {
+    const timer = setInterval(() => tick(new Date()), 30000);
+    const refresh = () => tick(new Date());
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  useEffect(() => {
+    if (!native || !ready || !plan.enabled || pending.current) return;
+    const ids = dueIds(events, plan, now.getTime());
+    if (ids.length) void run({ kind: "Notify", ids });
+  }, [native, ready, now, plan, records, academics]);
   function update(job: Job, patch: Partial<Job>, event: string) {
     if (native) {
       void run(
@@ -188,6 +256,16 @@ export default function App() {
     function shortcut(e: KeyboardEvent) {
       if (!e.ctrlKey) return;
       if (document.querySelector(".academic dialog[open]")) return;
+      if (
+        document.querySelector(".planner form.pad, .planner .pad form") &&
+        e.key === "Enter"
+      ) {
+        e.preventDefault();
+        document
+          .querySelector<HTMLFormElement>(".planner .pad form")
+          ?.requestSubmit();
+        return;
+      }
       const academicSearch = document.getElementById(
         "search-academic",
       ) as HTMLInputElement | null;
@@ -217,7 +295,10 @@ export default function App() {
       }
       if (e.key === "n") {
         e.preventDefault();
-        document.getElementById("add-job")?.click();
+        (
+          document.getElementById("add-task") ||
+          document.getElementById("add-job")
+        )?.click();
       }
     }
     window.addEventListener("keydown", shortcut);
@@ -225,7 +306,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready || !native || (!records.length && !academics.length)) return;
+    if (
+      !ready ||
+      !native ||
+      (!records.length &&
+        !academics.length &&
+        !plan.tasks.length &&
+        !docs.length)
+    )
+      return;
     const timer = window.setInterval(
       () => {
         void run({ kind: "Load" });
@@ -233,10 +322,18 @@ export default function App() {
       60 * 60 * 1000,
     );
     return () => window.clearInterval(timer);
-  }, [ready, native, records.length, academics.length]);
+  }, [
+    ready,
+    native,
+    records.length,
+    academics.length,
+    plan.tasks.length,
+    docs.length,
+  ]);
 
   function navigate(next: Page, status = "") {
     setPage(next);
+    setAgenda("");
     choose("");
     search("");
     filter(status);
@@ -286,7 +383,7 @@ export default function App() {
       <main>
         <header>
           <h1>{page}</h1>
-          {page !== "Academics" && (
+          {!["Academics", "Calendar", "Documents"].includes(page) && (
             <button
               id="add-job"
               disabled={!ready || busy}
@@ -309,7 +406,25 @@ export default function App() {
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
         )}
-        {!ready ? null : page === "Academics" ? (
+        {!ready ? null : page === "Calendar" ? (
+          <Planner
+            events={events}
+            plan={plan}
+            targets={targets}
+            save={savePlan}
+            busy={busy}
+            native={native}
+            initialFilter={agenda}
+          />
+        ) : page === "Documents" ? (
+          native ? (
+            <Vault docs={docs} busy={busy} run={run} targets={targets} />
+          ) : (
+            <section className="pad">
+              Open the desktop app to store encrypted documents.
+            </section>
+          )
+        ) : page === "Academics" ? (
           <Academics
             entries={academics}
             save={saveAcademic}
@@ -386,10 +501,10 @@ export default function App() {
               <>
                 <h2>Backups and recovery</h2>
                 <p>
-                  Export academic records, jobs, trash and history to a new file
-                  on another drive. Choose a unique recovery passphrase of at
-                  least 12 characters and store it separately. Losing it makes
-                  that export unreadable.
+                  Export documents, tasks, academic records, jobs, trash and
+                  history to a new file on another drive. Choose a unique
+                  recovery passphrase of at least 12 characters and store it
+                  separately. Losing it makes that export unreadable.
                 </p>
                 <button
                   disabled={busy}
@@ -417,14 +532,45 @@ export default function App() {
         ) : (
           <>
             {page === "Overview" && (
-              <div className="stats">
-                {["", "Applied", "Interview", "Offer"].map((s) => (
-                  <button key={s} onClick={() => navigate("Jobs", s)}>
-                    {s || "All jobs"}{" "}
-                    <b>{jobs.filter((j) => !s || j.status === s).length}</b>
-                  </button>
-                ))}
-              </div>
+              <Summary
+                events={events}
+                open={(f) => {
+                  navigate("Calendar");
+                  setAgenda(f);
+                }}
+              />
+            )}
+            {page === "Overview" && (
+              <>
+                <p>
+                  Gmail disconnected ·{" "}
+                  {native
+                    ? verified
+                      ? "Last verified backup · " + verified + " UTC"
+                      : "No verified backup recorded"
+                    : "Desktop backups unavailable in preview"}
+                </p>
+                {recent.length > 0 && (
+                  <details>
+                    <summary>
+                      Recent professor replies ({recent.length})
+                    </summary>
+                    {recent.map((reply, i) => (
+                      <p key={i}>
+                        {reply.date} · {reply.name} · {reply.notes}
+                      </p>
+                    ))}
+                  </details>
+                )}
+                <div className="stats">
+                  {["", "Applied", "Interview", "Offer"].map((s) => (
+                    <button key={s} onClick={() => navigate("Jobs", s)}>
+                      {s || "All jobs"}{" "}
+                      <b>{jobs.filter((j) => !s || j.status === s).length}</b>
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             {company && (
               <>

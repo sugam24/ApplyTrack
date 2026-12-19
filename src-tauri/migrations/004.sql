@@ -1,0 +1,15 @@
+CREATE TABLE planner (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL) STRICT;
+CREATE TABLE documents (
+ digest TEXT PRIMARY KEY NOT NULL,
+ filename TEXT NOT NULL,
+ category TEXT NOT NULL,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ content BLOB NOT NULL CHECK(length(content) BETWEEN 1 AND 20971520)
+) STRICT;
+CREATE TABLE document_links (
+ digest TEXT NOT NULL REFERENCES documents(digest) ON DELETE CASCADE,
+ target TEXT NOT NULL,
+ PRIMARY KEY(digest,target)
+) STRICT;
+PRAGMA user_version=4;
+CREATE TABLE backup_status(id INTEGER PRIMARY KEY CHECK(id=1), verified TEXT NOT NULL) STRICT;

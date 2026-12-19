@@ -1,4 +1,5 @@
 mod academic;
+mod organizer;
 mod storage;
 #[derive(serde::Serialize)]
 struct AppInfo {
@@ -40,8 +41,13 @@ fn main() {
             storage::records,
             storage::export_csv
         ])
-        .run(tauri::generate_context!())
-        .expect("Unable to launch ApplyTrack");
+        .build(tauri::generate_context!())
+        .expect("Unable to launch ApplyTrack")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                organizer::cleanup(true)
+            }
+        });
 }
 
 #[cfg(test)]

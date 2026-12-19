@@ -17,3 +17,7 @@ Format 2 snapshots preserve the new details. Restoring a format 1 archive replac
 Version 0.4.0 creates academics and academic_links. Academic records have UUIDs, type, name, stage, archive flag and a typed JSON body. Links use foreign keys and a unique source and target pair. A PhD application requires one university. A scholarship may have no links. The shared academic configuration defines fields, stages and allowed target types. Treat changes to those persisted names as schema changes.
 
 Existing formats 1 and 2 are verified and copied to an encrypted before-v3 snapshot before the upgrade transaction. Format 1 runs both missing migrations. New snapshots include archived academic records and links. Older backups replace the entire workspace, including removal of current academic records. Restore requires confirmation and creates a pre-restore snapshot.
+
+## Storage format 4
+
+Migration 004 adds a typed planner payload, document content keyed by SHA-256, exact-version record links and a local backup verification timestamp. Formats 1 through 3 receive a verified pre-upgrade snapshot. Restoring older formats clears the planner and documents after confirmation and a safety snapshot. Format 4 archive validation checks each document digest, record references and task data before replacement. The local verification timestamp describes snapshots or exports created here and is excluded from portable archives.

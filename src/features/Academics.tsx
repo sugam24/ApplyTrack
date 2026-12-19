@@ -282,7 +282,13 @@ function Editor({
                         value={c.direction}
                         onChange={(e) => update({ direction: e.target.value })}
                       >
-                        {["Sent", "Reply", "Meeting"].map((v) => (
+                        {[
+                          "Sent",
+                          "Reply",
+                          "Meeting",
+                          "Bounce",
+                          "Vacation reply",
+                        ].map((v) => (
                           <option key={v}>{v}</option>
                         ))}
                       </select>

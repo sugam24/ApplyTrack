@@ -13,3 +13,7 @@ Companies are grouped from active jobs. Renaming updates the selected active job
 ## 0.4.0
 
 Academic tracking is a separate workspace within the existing desktop profile. University and professor records are reusable across programs and intakes. Program and intake are stored on each PhD application. Scholarships link optionally to a program through its application. Academic archiving is reversible and preserves relationships. Communication logs are manual and document fields are references until the encrypted vault ships.
+
+## 0.5.0
+
+Store document bytes inside SQLCipher so a consistent snapshot includes the vault. Restrict imports to 20 MB per document. Keep reminders derived from job and academic records and persist user overrides, manual tasks and notification receipts. Timed tasks keep UTC and the original zone. Calendar dates remain local dates. Generic libnotify messages are optional. Closing ApplyTrack stops reminder checks.

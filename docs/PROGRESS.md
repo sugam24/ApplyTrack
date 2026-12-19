@@ -34,11 +34,16 @@ Universities, professors, PhD applications and scholarships share encrypted stor
 
 Ten frontend tests and eight Rust tests passed, including the separate keyring test. The phase 4 scenario links five professors to one PhD application and creates a standalone scholarship. Synthetic storage tests cover reopening, backup and restore, rejection of invalid links and upgrading a format 2 database containing job details. Cargo check, production build and packaged startup passed.
 
+## Calendar and vault 0.5.0
+
+Dashboard agenda filters, task and interview scheduling, calendar views, editable reminder offsets, opt-in private notifications and document versions are implemented. Fourteen frontend tests and ten Rust tests passed, including the separate disposable keyring check. Tests cover time zones, daylight-saving gaps and overlaps, selective reply cancellation, snooze and catch-up, calendar navigation, migration, attachment identity and encrypted recovery. Cargo check, the production build and the packaged startup check passed.
+
+Live desktop notification delivery, interactive drag and drop, external viewer behavior and upgrades of a personal profile remain unverified. Reminders rely on manually logged communication until Gmail integration. Snapshot retention is manual.
+
 ## V1 progress
 
-Five of eleven blueprint phases (0 through 4) meet their core demonstration checks locally. This is approximately 45% by count. Phase sizes differ. Manual installation, a real profile upgrade and full interactive desktop testing remain outstanding.
+Six of eleven blueprint phases (0 through 5) meet their core demonstration checks locally. This is approximately 55% by phase count. Phase sizes differ.
 
-5. Dashboard, tasks, calendar, encrypted documents and notifications.
 6. Privacy rules and synthetic simulator.
 7. Gmail OAuth and offline sync with a test account.
 8. Classification, matching, historical preview, review and undo.

@@ -114,7 +114,10 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
     for row in &b.contacts {
         if record.kind != "Professor"
             || row.date.is_empty()
-            || !matches!(row.direction.as_str(), "Sent" | "Reply" | "Meeting")
+            || !matches!(
+                row.direction.as_str(),
+                "Sent" | "Reply" | "Meeting" | "Bounce" | "Vacation reply"
+            )
         {
             return Err("Invalid contact".into());
         }
