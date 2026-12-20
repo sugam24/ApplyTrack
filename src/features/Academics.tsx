@@ -499,6 +499,16 @@ export function ArchivedAcademics() {
                 >
                   Restore
                 </button>
+                <button
+                  className="danger"
+                  disabled={app.busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    app.purge(a.id, a.name);
+                  }}
+                >
+                  Delete forever
+                </button>
               </td>
             </tr>
           ))}
@@ -579,6 +589,11 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
         >
           {a.archived ? "Restore" : <><Archive /> Archive</>}
         </button>
+        {a.archived && (
+          <button className="danger" disabled={busy} onClick={() => app.purge(a.id, a.name)}>
+            Delete forever
+          </button>
+        )}
       </div>
       {quiet > 0 && (
         <div className="callout warn">

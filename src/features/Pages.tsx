@@ -135,8 +135,8 @@ export function TrashPage() {
     <>
       <p className="muted">
         {pair === "professional"
-          ? "Jobs in the trash are kept with their history until you restore them."
-          : "Archived programs, scholarships, professors and universities stay here with everything they held."}
+          ? "Jobs in the trash stay here with their history for as long as you like. Nothing is ever removed automatically; only Delete forever removes one."
+          : "Archived programs, scholarships, professors and universities stay here with everything they held. Nothing is ever removed automatically; only Delete forever removes one."}
       </p>
       {pair === "professional" ? <TrashJobs /> : <ArchivedAcademics />}
     </>

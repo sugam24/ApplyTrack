@@ -154,6 +154,12 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.2.1: dialog and trash fixes
+
+- Dialogs no longer collapse in WebKitGTK (`.modalbody` uses `flex: 1 1 auto; min-height: 0`); the Dashboard no longer scrolls into white (chart table wrapped in `.sr-only`, `html` background set).
+- Trash and archive never auto-delete. `Purge` (Rust) deletes a trashed job or archived academic record with its history, document links and calendar items, after a confirmation and an 8-second Undo in the UI.
+- Browser checks: vitest 40/40, `npm run build`. Native checks: cargo test (42 passed), the dialogs and delete flow rendered in WebKitGTK 2.52 at 1846×1006 through the UI bridge, package smoke test.
+
 ## 1.2.0: redesign (Claude, 2026-12-20)
 
 The user asked for automatic J/A tags, clear status groups with filters, academic countries and room for papers and SOPs, grouped navigation, a real dashboard and insights, a calendar you can jump around in, documents split by track with clear "used for", organization links, and no native dropdowns or date inputs. Changes are listed in docs/RELEASE-NOTES-1.2.0.md and the storage change in docs/MIGRATIONS.md (format 9).

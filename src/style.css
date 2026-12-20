@@ -114,6 +114,8 @@ kbd {
 }
 .sr-only {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;
@@ -1131,7 +1133,10 @@ dialog::backdrop {
   border-top: 1px solid var(--line);
 }
 .modalbody {
-  flex: 1;
+  /* flex-basis auto: WebKitGTK collapses a zero-basis body inside a dialog
+     that only has a max-height. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 18px 20px 20px;
 }
@@ -2995,4 +3000,34 @@ label.button {
   .records .updated {
     display: none;
   }
+}
+/* Paint the page behind the app too, so no white shows past the end of it. */
+html {
+  background: #f4f5f9;
+}
+@media (prefers-color-scheme: dark) {
+  html {
+    background: #111219;
+  }
+}
+html:has(.shell[data-theme="Light"]) {
+  background: #f4f5f9;
+}
+html:has(.shell[data-theme="Dark"]) {
+  background: #111219;
+}
+button.primary.danger-fill {
+  background: #c62f30;
+  border-color: #c62f30;
+  color: #fff;
+}
+button.primary.danger-fill:hover:not(:disabled) {
+  background: #a92526;
+  border-color: #a92526;
+}
+.records td.actions {
+  white-space: nowrap;
+}
+.records td.actions button + button {
+  margin-left: 6px;
 }

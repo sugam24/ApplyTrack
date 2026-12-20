@@ -1,6 +1,6 @@
 [package]
 name = "applytrack"
-version = "1.2.0"
+version = "1.2.1"
 description = "Offline desktop tracker for jobs, academic applications and reminders"
 edition = "2021"
 

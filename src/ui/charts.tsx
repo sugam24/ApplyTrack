@@ -136,7 +136,8 @@ export function Columns({
         </div>
       )}
       {t.view}
-      <table className="sr-only">
+      <div className="sr-only">
+      <table>
         <caption>{label}</caption>
         <tbody>
           {rows.map((r) => (
@@ -151,6 +152,7 @@ export function Columns({
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

@@ -418,6 +418,11 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
         >
           {job.deleted ? "Restore" : <><Trash2 /> Trash</>}
         </button>
+        {job.deleted && (
+          <button className="danger" disabled={busy} onClick={() => app.purge(job.id, job.company + " · " + job.title)}>
+            Delete forever
+          </button>
+        )}
       </div>
       {quiet > 0 && (
         <div className="callout warn">
@@ -878,6 +883,16 @@ export function TrashJobs() {
                   }}
                 >
                   Restore
+                </button>
+                <button
+                  className="danger"
+                  disabled={app.busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    app.purge(j.id, j.company + " · " + j.title);
+                  }}
+                >
+                  Delete forever
                 </button>
               </td>
             </tr>

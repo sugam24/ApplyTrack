@@ -272,6 +272,38 @@ export default function App() {
         ),
       );
   }
+  /* Permanent delete: confirm first, hide the record, and only delete it
+     once the undo window has passed. Nothing is ever deleted automatically. */
+  const UNDO_SECONDS = 8;
+  const [confirming, confirmPurge] = useState<{ id: string; label: string } | null>(null);
+  const [undo, setUndo] = useState<{ id: string; label: string; left: number } | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  async function commitPurge(id: string) {
+    window.clearInterval(undoTimer.current);
+    setUndo(null);
+    if (native) await run({ kind: "Purge", id });
+    else {
+      setRecords((rs) => rs.filter((j) => j.id !== id));
+      setAcademics((as) => as.filter((a) => a.id !== id));
+    }
+  }
+  function startPurge(id: string, label: string) {
+    if (undo) void commitPurge(undo.id);
+    confirmPurge(null);
+    openPanel("");
+    setUndo({ id, label, left: UNDO_SECONDS });
+    window.clearInterval(undoTimer.current);
+    undoTimer.current = window.setInterval(() => {
+      setUndo((u) => (u ? { ...u, left: u.left - 1 } : u));
+    }, 1000);
+  }
+  useEffect(() => {
+    if (undo && undo.left <= 0) void commitPurge(undo.id);
+  }, [undo]);
+  function cancelPurge() {
+    window.clearInterval(undoTimer.current);
+    setUndo(null);
+  }
   async function bulkStatus(ids: string[], status: string) {
     if (native) return run({ kind: "Bulk", ids, status, date: todayIso() });
     const set = new Set(ids);
@@ -460,8 +492,8 @@ export default function App() {
   const ctx: Ctx = {
     native,
     busy,
-    jobs: records,
-    academics,
+    jobs: undo ? records.filter((j) => j.id !== undo.id) : records,
+    academics: undo ? academics.filter((x) => x.id !== undo.id) : academics,
     plan,
     docs,
     events,
@@ -481,6 +513,7 @@ export default function App() {
     editJob: (job, company) => setJobForm({ job, company }),
     setJobStatus,
     trashJob,
+    purge: (id, label) => confirmPurge({ id, label }),
     bulkStatus,
     editAcademic: (r) => {
       openPanel("");
@@ -580,6 +613,14 @@ export default function App() {
               {notice}
               <button className="link" onClick={() => message("")}>
                 Dismiss
+              </button>
+            </p>
+          )}
+          {undo && (
+            <p role="status" className="toast">
+              Deleted “{undo.label}” forever.
+              <button className="link" onClick={cancelPurge}>
+                Undo ({undo.left})
               </button>
             </p>
           )}
@@ -734,6 +775,22 @@ export default function App() {
             />
           </Modal>
         )}
+        <Modal open={!!confirming} onClose={() => confirmPurge(null)} title="Delete forever?" label="Delete forever">
+          {confirming && (
+            <>
+              <p>
+                “{confirming.label}” and its history will be removed from ApplyTrack. This cannot be reversed once the{" "}
+                {UNDO_SECONDS}-second undo has passed. Files in your Documents folder are kept.
+              </p>
+              <footer className="formfoot">
+                <button onClick={() => confirmPurge(null)}>Keep it</button>
+                <button className="primary danger-fill" onClick={() => startPurge(confirming.id, confirming.label)}>
+                  Delete forever
+                </button>
+              </footer>
+            </>
+          )}
+        </Modal>
         <ReminderSettings open={reminders} onClose={() => showReminders(false)} />
         {viewing && (
           <Viewer

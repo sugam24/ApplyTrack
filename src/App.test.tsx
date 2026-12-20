@@ -339,3 +339,24 @@ it("navigates to insights and exposes a keyboard focus target and text preferenc
     "true",
   );
 });
+
+it("asks before deleting a trashed job forever and offers undo", async () => {
+  render(<App />);
+  jobs();
+  await addJob("Sample", "Tester");
+  await closed("Add job");
+  fireEvent.click(screen.getByText("Tester"));
+  fireEvent.click(within(dialog("Record details")).getByText("Trash"));
+  await closed("Record details");
+  nav("Trash");
+  expect(screen.getByText(/Nothing is ever removed automatically/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Delete forever"));
+  fireEvent.click(within(dialog("Delete forever")).getByText("Keep it"));
+  await closed("Delete forever");
+  expect(screen.getByText("Tester")).toBeTruthy();
+  fireEvent.click(screen.getByText("Delete forever"));
+  fireEvent.click(within(dialog("Delete forever")).getByRole("button", { name: "Delete forever" }));
+  await waitFor(() => expect(screen.queryByText("Tester")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  expect(screen.getByText("Tester")).toBeTruthy();
+});

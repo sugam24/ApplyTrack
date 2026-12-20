@@ -209,6 +209,11 @@ pub enum Action {
         id: String,
         deleted: bool,
     },
+    /// Deletes a job in the trash or an archived academic record for good.
+    /// Nothing is ever removed from the trash or the archive automatically.
+    Purge {
+        id: String,
+    },
     Export,
     Import,
     LocalRestore,
@@ -739,6 +744,22 @@ impl Store {
                 return Ok(tx.commit()?);
             }
             Action::Plan { plan } => {
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Purge { id } => {
+                tx.execute(
+                    "DELETE FROM history WHERE job=? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=1)",
+                    params![id, id],
+                )?;
+                let removed = tx.execute("DELETE FROM jobs WHERE id=? AND deleted=1", [&id])?
+                    + tx.execute("DELETE FROM academics WHERE id=? AND archived=1", [&id])?;
+                if removed != 1 {
+                    return Err("Only records in the trash or archive can be deleted".into());
+                }
+                tx.execute("DELETE FROM document_links WHERE target=?", [&id])?;
+                let mut plan = organizer::plan(&tx)?;
+                plan.tasks.retain(|t| t.target != id);
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
             }
@@ -1806,6 +1827,38 @@ mod tests {
             numbers(&fresh)?,
             [("Third".into(), 3), ("Second".into(), 2), ("First".into(), 1)]
         );
+        Ok(())
+    }
+    #[test]
+    fn only_trashed_or_archived_records_are_deleted_for_good() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        store.db.execute_batch(
+            "INSERT INTO jobs VALUES('j1','Example','Engineer','Saved','',0);
+             INSERT INTO history(job,event) VALUES('j1','Added');",
+        )?;
+        assert!(store.change(Action::Purge { id: "j1".into() }).is_err());
+        store.change(Action::Trash { id: "j1".into(), deleted: true })?;
+        store.change(Action::Purge { id: "j1".into() })?;
+        let left: i64 = store.db.query_row(
+            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM history)",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(left, 0);
+        // Numbers are never reused after a permanent delete.
+        store.db.execute("INSERT INTO jobs VALUES('j2','Example','Analyst','Saved','',0)", [])?;
+        let n: i64 = store.db.query_row("SELECT n FROM serials WHERE target='j2'", [], |r| r.get(0))?;
+        assert_eq!(n, 2);
+        let record = academic_record("Scholarship", "Award", "Discovered", vec![]);
+        let id = record.id.clone();
+        store.change(Action::Academic { record })?;
+        assert!(store.change(Action::Purge { id: id.clone() }).is_err());
+        let mut archived = academic::list(&store.db)?.into_iter().find(|a| a.id == id).unwrap();
+        archived.archived = true;
+        store.change(Action::Academic { record: archived })?;
+        store.change(Action::Purge { id: id.clone() })?;
+        assert!(academic::list(&store.db)?.iter().all(|a| a.id != id));
         Ok(())
     }
     #[test]

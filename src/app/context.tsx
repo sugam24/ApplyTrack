@@ -68,6 +68,8 @@ export type Ctx = {
   editJob: (job?: Job, company?: string) => void;
   setJobStatus: (job: Job, status: string) => void;
   trashJob: (job: Job, deleted: boolean) => void;
+  /** Asks, then deletes a trashed job or archived record for good, with a few seconds to undo. */
+  purge: (id: string, label: string) => void;
   bulkStatus: (ids: string[], status: string) => Promise<boolean | void>;
   editAcademic: (record: Academic) => void;
   newAcademic: (kind: Academic["kind"], extra?: Partial<Academic>) => void;
