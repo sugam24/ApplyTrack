@@ -456,6 +456,9 @@ pub fn apply(db: &Connection, c: Choice) -> Result<()> {
                 kind: "Task".into(),
                 zone: String::new(),
                 due: chrono::Local::now().date_naive().to_string(),
+                notes: String::new(),
+                place: String::new(),
+                minutes: 0,
             };
             plan.tasks.push(task);
             plan.save(db)?;

@@ -459,37 +459,6 @@ td details p {
 .vault summary {
   font-size: 15px;
 }
-.calendar {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  padding: 12px;
-  gap: 4px;
-}
-.calendar button {
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 4px;
-  min-height: 80px;
-  background: var(--bg);
-  padding: 7px;
-}
-.calendar b {
-  font-size: 13px;
-}
-.calendar small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
-  text-align: left;
-  color: var(--accent);
-}
-.calendar button[aria-pressed="true"] {
-  border-color: var(--accent);
-}
-.calendar button.today {
-  background: var(--wash);
-}
 .drop {
   display: grid;
   justify-items: center;
@@ -707,4 +676,374 @@ aside {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* Sidebar sections */
+aside .section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+aside .section small {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 0 13px 4px;
+}
+aside .section button {
+  padding: 8px 13px;
+}
+
+/* Calendar item colours. Text labels carry the meaning too. */
+.shell {
+  --k-interview: light-dark(#b4232c, #ff9d95);
+  --k-deadline: light-dark(#a15c00, #ffc56b);
+  --k-follow-up: light-dark(#1d6a8c, #8fd3f2);
+  --k-task: light-dark(#5146cd, #bebaff);
+  --k-decision: light-dark(#2e7d32, #9be39f);
+}
+.k-interview {
+  --k: var(--k-interview);
+}
+.k-deadline {
+  --k: var(--k-deadline);
+}
+.k-follow-up {
+  --k: var(--k-follow-up);
+}
+.k-task {
+  --k: var(--k-task);
+}
+.k-decision {
+  --k: var(--k-decision);
+}
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--k, var(--accent));
+  border: 1px solid currentColor;
+}
+.planner > header {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.planner .spacer {
+  flex: 1;
+}
+.planner .views {
+  display: flex;
+  gap: 2px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 2px;
+}
+.planner .views button {
+  padding: 7px 14px;
+}
+.planner > header > button:not(.primary),
+.planner > header select {
+  border-color: var(--line);
+}
+.agenda {
+  margin-top: 14px;
+}
+.agenda h3,
+.daylist h3 {
+  margin: 0;
+  padding: 12px 20px;
+  font-size: 15px;
+  border-bottom: 1px solid var(--line);
+}
+.agenda h3 small {
+  color: var(--muted);
+  font-weight: 500;
+}
+.planner article,
+.todaylist article {
+  display: grid;
+  grid-template-columns: 92px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  border-left: 4px solid var(--k, transparent);
+}
+.planner article > div,
+.todaylist article > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.planner article small,
+.todaylist article small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.when {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: var(--muted);
+}
+.when b {
+  color: var(--ink);
+  font-size: 13px;
+}
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+  font-weight: 550;
+}
+button.link.title {
+  color: var(--ink);
+}
+button.link:hover {
+  text-decoration: underline;
+  background: none;
+}
+.planner article nav,
+.todaylist article nav,
+.panel nav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.planner article nav :is(button, select, input),
+.todaylist article nav :is(button, select, input),
+.panel nav :is(button, select, input) {
+  border: 1px solid var(--line);
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.danger {
+  color: light-dark(#ac3939, #ff9d95);
+}
+.panel {
+  margin: 14px 0;
+  border-left: 4px solid var(--k, var(--accent));
+}
+.panel header h3 {
+  margin: 0;
+}
+.panel .hint,
+.panel .notes {
+  white-space: pre-wrap;
+}
+.taskform {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.taskform h3 {
+  margin: 0;
+}
+.taskform textarea {
+  width: 100%;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.35);
+  z-index: 20;
+  padding: 24px;
+}
+.overlay .panel {
+  max-width: 760px;
+  width: 100%;
+  max-height: 90vh;
+}
+.todaylist header nav {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.todaylist header nav button {
+  border: 1px solid var(--line);
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.todaylist header {
+  margin-bottom: 8px;
+}
+.todaylist header h2 {
+  margin: 0;
+}
+.todaylist article {
+  padding: 10px 0 10px 12px;
+}
+
+/* Month */
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-top: 10px;
+}
+.calendar .dow {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.calendar .cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 96px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--bg);
+  min-width: 0;
+}
+.calendar .cell.other {
+  opacity: 0.55;
+}
+.calendar .cell.today {
+  background: var(--wash);
+}
+.calendar .cell.picked {
+  outline: 2px solid var(--accent);
+}
+.calendar .daynum {
+  align-self: flex-start;
+  padding: 2px 7px;
+  font-size: 13px;
+}
+.chip {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--k, var(--accent)) 16%, var(--card));
+  border-left: 3px solid var(--k, var(--accent));
+}
+.chip b {
+  font-weight: 650;
+}
+.calendar .more {
+  font-size: 12px;
+  padding: 0 6px;
+  color: var(--muted);
+}
+.daylist {
+  margin-top: 12px;
+}
+.daylist header {
+  padding-right: 12px;
+}
+
+/* Week */
+.week {
+  margin-top: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.weekhead,
+.allday,
+.hours {
+  display: grid;
+  grid-template-columns: 56px repeat(7, minmax(0, 1fr));
+}
+.weekhead b {
+  text-align: center;
+  font-size: 13px;
+  padding: 8px 2px;
+}
+.weekhead b.today {
+  color: var(--accent);
+}
+.allday {
+  border-bottom: 1px solid var(--line);
+  min-height: 30px;
+}
+.allday > small {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px;
+}
+.allday > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px;
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+.hours {
+  max-height: 560px;
+  overflow-y: auto;
+}
+.gutter small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  padding-right: 6px;
+  box-sizing: border-box;
+}
+.hours .col {
+  position: relative;
+  border-left: 1px solid var(--line);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--line) 0 1px,
+    transparent 1px 44px
+  );
+  cursor: copy;
+}
+.hours .col.today {
+  background-color: color-mix(in srgb, var(--wash) 50%, transparent);
+}
+.hours .chip {
+  position: absolute;
+  right: 2px;
+  width: auto;
+  white-space: normal;
+  overflow: hidden;
+  z-index: 1;
+  cursor: pointer;
+}
+
+.planner .tools {
+  margin-top: 14px;
+  gap: 6px;
+}
+.planner .tools b {
+  font-size: 17px;
+  margin-left: 6px;
+}
+.agenda h3 small {
+  display: inline;
+  margin-left: 4px;
+}
+.chip b,
+.when b,
+.todaylist header nav b {
+  font-size: inherit;
 }

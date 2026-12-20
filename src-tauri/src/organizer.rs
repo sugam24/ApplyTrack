@@ -20,7 +20,7 @@ pub struct Plan {
     notified: BTreeSet<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -28,6 +28,12 @@ pub struct Task {
     pub zone: String,
     pub kind: String,
     pub target: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub place: String,
+    #[serde(default)]
+    pub minutes: u32,
 }
 
 impl Plan {
@@ -38,6 +44,9 @@ impl Plan {
             if !ids.insert(&task.id)
                 || task.title.trim().is_empty()
                 || task.title.len() > 1000
+                || task.notes.len() > 10_000
+                || task.place.len() > 2000
+                || task.minutes > 24 * 60
                 || !matches!(task.kind.as_str(), "Task" | "Interview" | "Deadline")
             {
                 return Err("Invalid task".into());
@@ -60,7 +69,10 @@ impl Plan {
                 chrono::DateTime::parse_from_rfc3339(&task.due)?;
             }
         }
-        for mark in self.marks.values() {
+        for (id, mark) in &self.marks {
+            if id.is_empty() || id.len() > 1000 {
+                return Err("Invalid mark".into());
+            }
             if mark != "done" {
                 chrono::DateTime::parse_from_rfc3339(mark)?;
             }
@@ -73,6 +85,36 @@ impl Plan {
             return Err("Invalid reminder".into());
         }
         Ok(())
+    }
+    /// Adds or replaces one manual task. Editing reopens it, as before.
+    pub fn put(&mut self, task: Task) {
+        self.marks.remove(&task.id);
+        match self.tasks.iter_mut().find(|t| t.id == task.id) {
+            Some(slot) => *slot = task,
+            None => self.tasks.push(task),
+        }
+    }
+    /// Removes one manual task and its completion or snooze mark.
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        let before = self.tasks.len();
+        self.tasks.retain(|t| t.id != id);
+        if self.tasks.len() == before {
+            return Err("Task not found. Reload and try again.".into());
+        }
+        self.marks.remove(id);
+        Ok(())
+    }
+    /// Sets "done", a snooze instant, or clears the mark when empty.
+    pub fn mark(&mut self, id: String, value: String) {
+        if value.is_empty() {
+            self.marks.remove(&id);
+        } else {
+            self.marks.insert(id, value);
+        }
+    }
+    pub fn settings(&mut self, rules: BTreeMap<String, Vec<u32>>, enabled: bool) {
+        self.rules = rules;
+        self.enabled = enabled;
     }
     pub fn save(&self, db: &Connection) -> Result<()> {
         self.validate()?;
@@ -259,13 +301,81 @@ mod tests {
             due: "2027-03-01T10:00:00Z".into(),
             zone: "Asia/Kathmandu".into(),
             target: String::new(),
+            notes: String::new(),
+            place: String::new(),
+            minutes: 45,
         });
         assert!(plan.validate().is_ok());
+        plan.tasks[0].minutes = 24 * 60 + 1;
+        assert!(plan.validate().is_err());
+        plan.tasks[0].minutes = 45;
         plan.tasks[0].zone = "Invalid/Zone".into();
         assert!(plan.validate().is_err());
         plan.tasks[0].zone = "UTC".into();
         plan.tasks[0].due = "2027-03-01T10:00:00".into();
         assert!(plan.validate().is_err());
+    }
+
+    fn task(title: &str) -> Task {
+        Task {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: "Task".into(),
+            title: title.into(),
+            due: "2027-03-01".into(),
+            zone: String::new(),
+            target: String::new(),
+            notes: String::new(),
+            place: String::new(),
+            minutes: 0,
+        }
+    }
+
+    #[test]
+    fn item_changes_keep_concurrent_tasks_and_old_records_load() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../migrations/004.sql"))?;
+        // A version 1.0.0 record without the new optional fields still loads.
+        let old = task("Older task");
+        let mut legacy = serde_json::to_value(Plan {
+            tasks: vec![old],
+            ..Plan::default()
+        })?;
+        for t in legacy["tasks"].as_array_mut().unwrap() {
+            let t = t.as_object_mut().unwrap();
+            t.remove("notes");
+            t.remove("place");
+            t.remove("minutes");
+        }
+        db.execute(
+            "INSERT OR REPLACE INTO planner VALUES(1,?)",
+            [legacy.to_string()],
+        )?;
+        let loaded = plan(&db)?;
+        assert_eq!(loaded.tasks[0].notes, "");
+        // Two edits from different places each change only their own item.
+        let mut first = plan(&db)?;
+        let a = task("Added in calendar");
+        first.put(a.clone());
+        first.save(&db)?;
+        let mut second = plan(&db)?;
+        second.mark(a.id.clone(), "done".into());
+        let mut edited = a.clone();
+        edited.notes = "Bring transcript".into();
+        second.put(edited);
+        assert!(!second.marks.contains_key(&a.id), "editing reopens a task");
+        second.mark("job:review-21:2027-01-01".into(), "done".into());
+        second.save(&db)?;
+        let mut third = plan(&db)?;
+        assert_eq!(third.tasks.len(), 2);
+        assert_eq!(third.tasks[1].notes, "Bring transcript");
+        third.remove(&a.id)?;
+        assert!(third.remove(&a.id).is_err());
+        third.mark("job:review-21:2027-01-01".into(), String::new());
+        third.save(&db)?;
+        let last = plan(&db)?;
+        assert_eq!(last.tasks.len(), 1);
+        assert!(last.marks.is_empty());
+        Ok(())
     }
 }
 

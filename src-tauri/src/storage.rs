@@ -98,6 +98,20 @@ pub enum Action {
     Notify {
         ids: Vec<String>,
     },
+    Task {
+        task: organizer::Task,
+    },
+    Untask {
+        id: String,
+    },
+    Mark {
+        id: String,
+        value: String,
+    },
+    Reminders {
+        rules: std::collections::BTreeMap<String, Vec<u32>>,
+        enabled: bool,
+    },
     Document {
         filename: String,
         category: String,
@@ -449,6 +463,30 @@ impl Store {
                 return Ok(tx.commit()?);
             }
             Action::Plan { plan } => {
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Task { task } => {
+                let mut plan = organizer::plan(&tx)?;
+                plan.put(task);
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Untask { id } => {
+                let mut plan = organizer::plan(&tx)?;
+                plan.remove(&id)?;
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Mark { id, value } => {
+                let mut plan = organizer::plan(&tx)?;
+                plan.mark(id, value);
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Reminders { rules, enabled } => {
+                let mut plan = organizer::plan(&tx)?;
+                plan.settings(rules, enabled);
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
             }

@@ -1,4 +1,5 @@
 mod academic;
+mod desktop;
 mod gmail;
 mod organizer;
 mod privacy;
@@ -19,7 +20,7 @@ fn app_info() -> AppInfo {
     }
 }
 
-fn smoke_test_enabled() -> bool {
+pub(crate) fn smoke_test_enabled() -> bool {
     std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--smoke-test")
@@ -38,6 +39,32 @@ fn main() {
     tauri::Builder::default()
         .manage(storage::Storage::default())
         .manage(gmail::Control::default())
+        .setup(|app| {
+            use tauri::Manager;
+            let handle = app.handle();
+            if smoke_test_enabled() {
+                return Ok(());
+            }
+            if desktop::handoff(handle) {
+                std::process::exit(0);
+            }
+            let hidden = std::env::args_os().any(|a| a == "--background");
+            if desktop::background() && desktop::tray(handle) && hidden {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                use tauri::Manager;
+                if desktop::background() && window.app_handle().tray_by_id("applytrack").is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             gmail::gmail,
@@ -45,13 +72,16 @@ fn main() {
             storage::records,
             privacy::simulate_privacy,
             storage::privacy_rules,
-            storage::export_csv
+            storage::export_csv,
+            desktop::background_mode,
+            desktop::export_calendar
         ])
         .build(tauri::generate_context!())
         .expect("Unable to launch ApplyTrack")
-        .run(|_, event| {
+        .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                organizer::cleanup(true)
+                organizer::cleanup(true);
+                desktop::release(app);
             }
         });
 }

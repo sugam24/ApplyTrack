@@ -37,6 +37,7 @@
           "tzdata",
           "libssl3t64 | libssl3",
           "libdbus-1-3",
+          "libayatana-appindicator3-1",
           "gnome-keyring | org.freedesktop.secrets"
         ]
       }

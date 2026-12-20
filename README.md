@@ -85,11 +85,21 @@ While in Academics, Ctrl+N opens a form for the current tab, Ctrl+K focuses sear
 
 Restoring a backup from before 0.4.0 replaces all data and leaves the academic workspace empty. Check the preview counts and keep a current portable backup.
 
-## Calendar and documents in 0.5.0
+## Calendar and documents
 
-Select an agenda count on Overview to see its records. In Calendar, switch between Agenda, Week and Month. Add a task, deadline or interview and optionally link it to a record. Timed events use an IANA zone such as Asia/Kathmandu and display in your local time. Leave time empty for date-only tasks. Ambiguous or skipped daylight-saving times require a different time.
+**Overview** opens with a **Today** list: overdue and due items with Done and Snooze, plus counts for Overdue, Today and the next 7 days.
 
-Expand **Reminders and notifications** to change offsets or clear a rule. Private desktop alerts are opt-in and contain no names. The running app checks approximately every 30 seconds and on focus. It catches up when reopened. A logged Reply cancels the outstanding outreach reminder for that professor. Bounce and Vacation reply are separate log types. No mailbox is connected.
+In **Calendar**, choose Agenda, Week or Month. The agenda groups items into Overdue, Today, Tomorrow, Next 7 days and Later. Completed items are hidden until you pick **Completed** in the filter. Week shows an hourly grid with an All day row. Click an empty hour to add something at that time. Month shows up to three items a day; click the day number for the full list.
+
+Select **+ Add** for a task, interview or deadline. Leave time empty for an all-day item. With a time you can set its length and time zone, which defaults to yours. Add a link or place and notes. Click any item to see details, open the linked record, snooze it (1 hour, tomorrow morning, next week or a date), edit or delete it. Dates that come from a record, such as a job follow-up or PhD deadline, change on that record.
+
+Each deadline appears once with a countdown. The reminder offsets in **Reminder settings** (for example 30, 14, 7 and 1 days before) only decide when notifications fire, and stop once the deadline is marked done. Recommender reminder dates without a received letter and expected decision dates also appear.
+
+When a job, PhD application or professor reaches Interview, Final interview or Meeting, ApplyTrack asks for the date and time. Choose **Skip for now** to add it later.
+
+**Export to calendar** saves the items in the current filter as an .ics file, which GNOME Calendar opens and Google Calendar imports under Settings › Import & export. **Add to my calendar (.ics)** on an item exports just that one. The file is not encrypted and is a one-time copy, so re-export after changes.
+
+Private desktop alerts are opt-in and contain no names. They fire while ApplyTrack runs. To keep them running, tick **Keep reminders running** in Reminder settings: ApplyTrack opens at login, starts hidden in the tray, and closing the window hides it. Open it from the tray menu or the app launcher, and use **Quit ApplyTrack** in the tray menu to stop it. Unticking removes the login entry. A logged Reply cancels the outstanding outreach reminder for that professor. Bounce and Vacation reply are separate log types.
 
 Use **Documents** in the desktop app to choose or drop a supported file up to 20 MB. Select the exact records for that version. Changed contents create a separate version even with the same name. Identical copies share one file and retain existing links. Searching by record name finds its documents. Only open trusted documents. Native preview creates a temporary plaintext file, removed after five minutes or on normal exit. Crashes and external viewer caches can leave copies.
 

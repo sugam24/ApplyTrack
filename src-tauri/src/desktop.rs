@@ -1,0 +1,214 @@
+//! Desktop integration: background mode (open at login, tray icon,
+//! close to tray), a single running instance, and calendar export.
+use crate::storage::{dialog, Result};
+use std::{
+    io::{Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::{Path, PathBuf},
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Manager,
+};
+
+const TRAY: &str = "applytrack";
+
+fn config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+fn autostart_file() -> Option<PathBuf> {
+    config_home().map(|c| c.join("autostart").join("applytrack.desktop"))
+}
+
+/// Background mode is on when the login entry exists. One switch keeps the
+/// setting easy to understand and removing the file always turns it off.
+pub fn background() -> bool {
+    !crate::smoke_test_enabled() && autostart_file().is_some_and(|f| f.is_file())
+}
+
+fn entry(exe: &Path) -> Result<String> {
+    let path = exe.to_str().ok_or("Unsupported program path")?;
+    if !path.starts_with('/')
+        || !path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c))
+    {
+        return Err("Unsupported program path".into());
+    }
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=ApplyTrack\n\
+         Comment=Keeps ApplyTrack reminders running in the background\n\
+         Exec={path} --background\nIcon=applytrack\nTerminal=false\n\
+         NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
+    ))
+}
+
+fn write_autostart(file: &Path, exe: &Path) -> Result<()> {
+    let dir = file.parent().ok_or("Invalid autostart folder")?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(entry(exe)?.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(file)?;
+    Ok(())
+}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Creates the tray icon. Returns false when the desktop cannot host one.
+pub fn tray(app: &AppHandle) -> bool {
+    if app.tray_by_id(TRAY).is_some() {
+        return true;
+    }
+    let built = (|| -> tauri::Result<()> {
+        let open = MenuItem::with_id(app, "open", "Open ApplyTrack", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit ApplyTrack", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&open, &quit])?;
+        let mut builder = TrayIconBuilder::with_id(TRAY)
+            .tooltip("ApplyTrack")
+            .menu(&menu)
+            .on_menu_event(|app, event| match event.id().as_ref() {
+                "open" => show(app),
+                "quit" => app.exit(0),
+                _ => {}
+            });
+        if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone());
+        }
+        builder.build(app)?;
+        Ok(())
+    })();
+    built.is_ok()
+}
+
+#[tauri::command]
+pub fn background_mode(app: AppHandle, enable: Option<bool>) -> std::result::Result<bool, String> {
+    let file = autostart_file().ok_or("No configuration folder")?;
+    match enable {
+        Some(true) => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            write_autostart(&file, &exe).map_err(|e| e.to_string())?;
+            if !tray(&app) {
+                let _ = std::fs::remove_file(&file);
+                return Err("This desktop cannot show a tray icon, so background mode stays off.".into());
+            }
+        }
+        Some(false) => {
+            if file.exists() {
+                std::fs::remove_file(&file).map_err(|e| e.to_string())?;
+            }
+            let _ = app.remove_tray_by_id(TRAY);
+        }
+        None => {}
+    }
+    Ok(background())
+}
+
+fn socket(app: &AppHandle) -> Option<PathBuf> {
+    let build = if cfg!(debug_assertions) { "development" } else { "desktop" };
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join(format!("{build}.sock")))
+}
+
+/// Returns true when another ApplyTrack is already running. That copy is
+/// asked to show its window, so a launcher click never opens a second one.
+pub fn handoff(app: &AppHandle) -> bool {
+    let Some(path) = socket(app) else {
+        return false;
+    };
+    if let Ok(mut stream) = UnixStream::connect(&path) {
+        let _ = stream.write_all(b"show");
+        return true;
+    }
+    let _ = std::fs::remove_file(&path);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(listener) = UnixListener::bind(&path) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 4];
+                if stream.read_exact(&mut buf).is_ok() && &buf == b"show" {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || show(&handle));
+                }
+            }
+        });
+    }
+    false
+}
+
+pub fn release(app: &AppHandle) {
+    if let Some(path) = socket(app) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn valid_calendar(ics: &str) -> bool {
+    ics.starts_with("BEGIN:VCALENDAR\r\n")
+        && ics.ends_with("END:VCALENDAR\r\n")
+        && ics.len() < 20_000_000
+}
+
+#[tauri::command]
+pub async fn export_calendar(ics: String, name: String) -> std::result::Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        if !valid_calendar(&ics)
+            || name.is_empty()
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+        {
+            return Err("Invalid calendar".into());
+        }
+        let path = PathBuf::from(dialog(&[
+            "--file-selection",
+            "--save",
+            "--confirm-overwrite",
+            "--title=Export calendar (not encrypted)",
+            &format!("--filename={name}.ics"),
+        ])?);
+        if path.extension() != Some(std::ffi::OsStr::new("ics")) {
+            return Err("Use a file name ending in .ics".into());
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
+        file.write_all(ics.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(&path)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn login_entry_and_calendar_checks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("autostart").join("applytrack.desktop");
+        write_autostart(&file, Path::new("/usr/bin/apply-track"))?;
+        let text = std::fs::read_to_string(&file)?;
+        assert!(text.contains("\nExec=/usr/bin/apply-track --background\n"));
+        assert!(entry(Path::new("/opt/bad path/app")).is_err());
+        assert!(entry(Path::new("relative")).is_err());
+        assert!(valid_calendar("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+        assert!(!valid_calendar("<html>"));
+        Ok(())
+    }
+}

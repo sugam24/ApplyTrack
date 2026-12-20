@@ -9,6 +9,9 @@ export type Task = {
   due: string;
   zone: string;
   target: string;
+  notes?: string;
+  place?: string;
+  minutes?: number;
 };
 export type Plan = {
   tasks: Task[];
@@ -32,7 +35,36 @@ export const defaults: Record<string, number[]> = {
   "Scholarship · days before": [14, 7, 1],
   "Interview · hours before": [24, 1],
 };
-export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/* Browsers report some zones by their old ICU names. Ubuntu's tzdata only
+   ships the current names, and the desktop app checks zones against it. */
+const renamed: Record<string, string> = {
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Dacca": "Asia/Dhaka",
+  "Asia/Thimbu": "Asia/Thimphu",
+  "Asia/Ulan_Bator": "Asia/Ulaanbaatar",
+  "Europe/Kiev": "Europe/Kyiv",
+  "Europe/Uzhgorod": "Europe/Kyiv",
+  "Europe/Zaporozhye": "Europe/Kyiv",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Catamarca": "America/Argentina/Catamarca",
+  "America/Cordoba": "America/Argentina/Cordoba",
+  "America/Jujuy": "America/Argentina/Jujuy",
+  "America/Mendoza": "America/Argentina/Mendoza",
+  "America/Indianapolis": "America/Indiana/Indianapolis",
+  "America/Louisville": "America/Kentucky/Louisville",
+  "America/Godthab": "America/Nuuk",
+  "Pacific/Truk": "Pacific/Chuuk",
+  "Pacific/Ponape": "Pacific/Pohnpei",
+  "Pacific/Enderbury": "Pacific/Kanton",
+  "Africa/Asmera": "Africa/Asmara",
+};
+export const canonical = (tz: string) => renamed[tz] || tz;
+export const zone = () =>
+  canonical(Intl.DateTimeFormat().resolvedOptions().timeZone);
 export function instant(date: string, time: string, tz: string) {
   return Temporal.PlainDateTime.from(date + "T" + time)
     .toZonedDateTime(tz, { disambiguation: "reject" })
@@ -57,7 +89,8 @@ export function schedule(
   now = new Date(),
   tz = zone(),
 ) {
-  const events: Task[] = [...plan.tasks];
+  type Item = Task & { parent?: string };
+  const events: Item[] = [...plan.tasks];
   const rules = { ...defaults, ...plan.rules };
   function add(
     target: string,
@@ -66,16 +99,12 @@ export function schedule(
     kind: string,
     key: string,
     tz = "",
+    parent?: string,
   ) {
-    if (!due) return;
-    events.push({
-      id: [target, key, due].join(":"),
-      target,
-      title,
-      due,
-      kind,
-      zone: tz,
-    });
+    if (!due) return "";
+    const id = [target, key, due].join(":");
+    events.push({ id, target, title, due, kind, zone: tz, parent });
+    return id;
   }
   function reminders(
     rule: string,
@@ -84,14 +113,18 @@ export function schedule(
     title: string,
     key: string,
     after = false,
+    parent?: string,
   ) {
-    for (const n of rules[rule])
+    if (parent && plan.marks[parent] === "done") return;
+    for (const n of rules[rule] || [])
       add(
         target,
         title,
         shift(base, after ? n : -n),
-        "Reminder",
+        after ? "Follow-up" : "Reminder",
         key + "-" + n,
+        "",
+        parent,
       );
   }
   for (const j of jobs) {
@@ -150,7 +183,7 @@ export function schedule(
             sent.length === 1
               ? "Outreach · days after"
               : "First follow-up · days after";
-          for (const n of rules[key])
+          for (const n of rules[key] || [])
             add(
               a.id,
               "Follow up · " + a.name,
@@ -161,6 +194,31 @@ export function schedule(
         }
       }
       continue;
+    }
+    if (["PhD", "Scholarship"].includes(a.kind)) {
+      const closed =
+        /^(Admitted|Rejected|Accepted|Declined|Withdrawn|Awarded|Expired)$/.test(
+          a.status,
+        );
+      if (!closed && fields["Expected result"])
+        add(
+          a.id,
+          "Expected decision · " + a.name,
+          fields["Expected result"],
+          "Decision",
+          "result",
+        );
+      if (!closed)
+        a.body.recommenders?.forEach((r, i) => {
+          if (r.reminder && !r.received && !r.submitted)
+            add(
+              a.id,
+              "Remind " + r.name + " · letter for " + a.name,
+              r.reminder,
+              "Follow-up",
+              "letter-" + i,
+            );
+        });
     }
     if (
       !["PhD", "Scholarship"].includes(a.kind) ||
@@ -177,7 +235,7 @@ export function schedule(
     for (const [key, value] of Object.entries(fields)) {
       if (!value || !key.toLowerCase().endsWith("deadline")) continue;
       const title = a.name + " · " + key;
-      add(a.id, title, value, "Deadline", key);
+      const parent = add(a.id, title, value, "Deadline", key);
       reminders(
         a.kind === "PhD"
           ? "PhD deadlines · days before"
@@ -186,6 +244,8 @@ export function schedule(
         a.id,
         title + " · due " + value,
         key,
+        false,
+        parent,
       );
     }
   }
@@ -197,7 +257,7 @@ export function schedule(
       Date.parse(t.due) < now.getTime()
     )
       continue;
-    for (const hours of rules["Interview · hours before"])
+    for (const hours of rules["Interview · hours before"] || [])
       add(
         t.target,
         t.title + " · interview in " + hours + "h",
@@ -205,6 +265,7 @@ export function schedule(
         "Reminder",
         t.id,
         t.zone,
+        t.id,
       );
   }
   const today = day(now.toISOString(), tz);
@@ -247,4 +308,148 @@ export function dueIds(events: Event[], plan: Plan, now: number) {
         e.state !== "Completed" && e.timestamp <= now && !seen.has(e.receipt),
     )
     .map((e) => e.receipt);
+}
+
+/** Kinds shown in the calendar. Reminders only drive notifications. */
+export const visible = (e: Event) => e.kind !== "Reminder";
+
+/* Plan changes. The desktop app applies the same changes in Rust, one item at
+   a time, so an edit here never overwrites another change made meanwhile. */
+export function putTask(plan: Plan, task: Task): Plan {
+  const marks = { ...plan.marks };
+  delete marks[task.id];
+  const exists = plan.tasks.some((t) => t.id === task.id);
+  return {
+    ...plan,
+    marks,
+    tasks: exists
+      ? plan.tasks.map((t) => (t.id === task.id ? task : t))
+      : [...plan.tasks, task],
+  };
+}
+export function removeTask(plan: Plan, id: string): Plan {
+  const marks = { ...plan.marks };
+  delete marks[id];
+  return { ...plan, marks, tasks: plan.tasks.filter((t) => t.id !== id) };
+}
+export function setMark(plan: Plan, id: string, value: string): Plan {
+  const marks = { ...plan.marks };
+  if (value) marks[id] = value;
+  else delete marks[id];
+  return { ...plan, marks };
+}
+
+/** Whole days from today to the event's local date. */
+export function daysUntil(e: Event, now = new Date(), tz = zone()) {
+  return Temporal.PlainDate.from(day(now.toISOString(), tz)).until(
+    Temporal.PlainDate.from(e.date),
+    { largestUnit: "days" },
+  ).days;
+}
+export function countdown(n: number) {
+  if (n === 0) return "today";
+  if (n === 1) return "tomorrow";
+  if (n === -1) return "yesterday";
+  return n > 0 ? "in " + n + " days" : Math.abs(n) + " days ago";
+}
+
+/** Agenda sections, in order. Completed items only appear when asked for. */
+export function group(events: Event[], now = new Date(), tz = zone()) {
+  const out: [string, Event[]][] = [
+    ["Overdue", []],
+    ["Today", []],
+    ["Tomorrow", []],
+    ["Next 7 days", []],
+    ["Later", []],
+    ["Snoozed", []],
+    ["Completed", []],
+  ];
+  const at = (name: string) => out.find(([n]) => n === name)![1];
+  for (const e of events) {
+    if (
+      e.state === "Overdue" ||
+      e.state === "Completed" ||
+      e.state === "Snoozed"
+    )
+      at(e.state).push(e);
+    else {
+      const n = daysUntil(e, now, tz);
+      at(
+        n <= 0
+          ? "Today"
+          : n === 1
+            ? "Tomorrow"
+            : n <= 7
+              ? "Next 7 days"
+              : "Later",
+      ).push(e);
+    }
+  }
+  at("Completed").reverse();
+  return out.filter(([, list]) => list.length);
+}
+
+/* iCalendar export (RFC 5545). Date-only items become all-day events. */
+function escape(text: string) {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+function fold(line: string) {
+  const parts: string[] = [];
+  let rest = line;
+  // Fold at 73 characters, never inside a surrogate pair.
+  while (rest.length > 73) {
+    let cut = 73;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  parts.push(rest);
+  return parts.join("\r\n ");
+}
+const stamp = (iso: string) =>
+  iso.replace(/[-:]/g, "").replace(/\.\d+/, "").replace(/Z?$/, "Z");
+export function calendar(
+  events: Event[],
+  targets: Map<string, string>,
+  now = new Date(),
+) {
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//ApplyTrack//Calendar export//EN",
+    "CALSCALE:GREGORIAN",
+    "X-WR-CALNAME:ApplyTrack",
+  ];
+  for (const e of events) {
+    if (!visible(e) || e.state === "Completed") continue;
+    const task = e as Event & Task;
+    const notes = [targets.get(e.target), task.place, task.notes].filter(
+      Boolean,
+    );
+    lines.push(
+      "BEGIN:VEVENT",
+      "UID:" + escape(e.id) + "@applytrack.local",
+      "DTSTAMP:" + stamp(now.toISOString()),
+    );
+    if (e.due.length === 10) {
+      const d = e.due.replace(/-/g, "");
+      const next = shift(e.due, 1).replace(/-/g, "");
+      lines.push("DTSTART;VALUE=DATE:" + d, "DTEND;VALUE=DATE:" + next);
+    } else {
+      const end = Temporal.Instant.from(e.due).add({
+        minutes: task.minutes || (e.kind === "Interview" ? 60 : 30),
+      });
+      lines.push("DTSTART:" + stamp(e.due), "DTEND:" + stamp(end.toString()));
+    }
+    lines.push("SUMMARY:" + escape(e.title), "CATEGORIES:" + escape(e.kind));
+    if (task.place) lines.push("LOCATION:" + escape(task.place));
+    if (notes.length) lines.push("DESCRIPTION:" + escape(notes.join("\n")));
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(fold).join("\r\n") + "\r\n";
 }

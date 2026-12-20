@@ -31,27 +31,48 @@ import {
   type Job,
 } from "./features/jobs";
 import Academics, { type Academic } from "./features/Academics";
-import Planner, { Summary } from "./features/Planner";
+import Planner, {
+  TodayList,
+  TaskForm,
+  blank,
+  type Op,
+} from "./features/Planner";
 import Vault, { type Doc } from "./features/Vault";
-import { initial, schedule, dueIds, type Plan } from "./features/schedule";
+import {
+  initial,
+  schedule,
+  dueIds,
+  putTask,
+  removeTask,
+  setMark,
+  type Plan,
+  type Task,
+} from "./features/schedule";
 import Privacy, { checkPrivacyBridge } from "./features/Privacy";
 import Gmail, { useGmail } from "./features/Gmail";
 import Analytics from "./features/Analytics";
 import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
-  Jobs: BriefcaseBusiness,
-  Analytics: ChartColumn,
-  Companies: Building2,
-  Academics: GraduationCap,
   Calendar: CalendarDays,
+  Jobs: BriefcaseBusiness,
+  Academics: GraduationCap,
   Documents: Files,
+  Companies: Building2,
+  Analytics: ChartColumn,
   CSV: FileSpreadsheet,
   Trash: Trash2,
-  Privacy: ShieldCheck,
   Gmail: Mail,
+  Privacy: ShieldCheck,
   Settings,
 };
+/** Sidebar sections: daily work first, setup last. */
+const sections: [string, string[]][] = [
+  ["Daily", ["Overview", "Calendar", "Jobs", "Academics", "Documents"]],
+  ["Records", ["Companies", "Analytics", "CSV", "Trash"]],
+  ["Setup", ["Gmail", "Privacy", "Settings"]],
+];
+const interviewStages = ["Interview", "Final interview", "Meeting"];
 type Page = keyof typeof pages;
 type AppInfo = { version: string; platform: string; smoke_test: boolean };
 
@@ -107,6 +128,9 @@ export default function App() {
   const native = isTauri();
   const [academics, setAcademics] = useState<Academic[]>([]);
   async function saveAcademic(record: Academic) {
+    const before = academics.find((a) => a.id === record.id);
+    if (before?.status !== record.status)
+      offerInterview(record.id, record.status, record.name);
     if (native) return run({ kind: "Academic", record });
     setAcademics((prev) =>
       prev.some((a) => a.id === record.id)
@@ -148,10 +172,85 @@ export default function App() {
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 5);
   const events = schedule(plan, records, academics, now);
-  async function savePlan(next: Plan) {
-    if (native) return run({ kind: "Plan", plan: next });
-    setPlan(next);
+  /** One calendar change at a time, so nothing else is overwritten. */
+  async function act(op: Op) {
+    if (native) return run(op);
+    setPlan((p) =>
+      op.kind === "Task"
+        ? putTask(p, op.task)
+        : op.kind === "Untask"
+          ? removeTask(p, op.id)
+          : op.kind === "Mark"
+            ? setMark(p, op.id, op.value)
+            : { ...p, rules: op.rules, enabled: op.enabled },
+    );
     return true;
+  }
+  const [interview, askInterview] = useState<Task | null>(null);
+  /** Offer to schedule the interview when a record reaches an interview stage. */
+  function offerInterview(target: string, status: string, label: string) {
+    if (!interviewStages.includes(status)) return;
+    const upcoming = plan.tasks.some(
+      (t) =>
+        t.target === target &&
+        t.kind === "Interview" &&
+        plan.marks[t.id] !== "done" &&
+        Date.parse(t.due) > Date.now(),
+    );
+    if (upcoming) return;
+    askInterview(
+      blank(today(), "", {
+        kind: "Interview",
+        target,
+        title: (status === "Meeting" ? "Meeting · " : "Interview · ") + label,
+      }),
+    );
+  }
+  const [background, setBackground] = useState(false);
+  async function toggleBackground(on: boolean) {
+    try {
+      setBackground(await invoke<boolean>("background_mode", { enable: on }));
+      message(
+        on
+          ? "ApplyTrack will open at login and stay in the tray when you close the window."
+          : "Background mode is off. Closing the window quits ApplyTrack.",
+      );
+    } catch (error) {
+      message(String(error));
+    }
+  }
+  async function exportIcs(ics: string, name: string) {
+    try {
+      if (native) await invoke("export_calendar", { ics, name });
+      else {
+        const url = URL.createObjectURL(
+          new Blob([ics], { type: "text/calendar" }),
+        );
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name + ".ics";
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      message(
+        "Calendar file saved. Open it with GNOME Calendar, or import it in Google Calendar under Settings › Import. It is not encrypted.",
+      );
+      return true;
+    } catch (error) {
+      if (String(error) !== "Cancelled") message(String(error));
+      return false;
+    }
+  }
+  function openRecord(id: string) {
+    const job = records.find((j) => j.id === id);
+    const record = academics.find((a) => a.id === id);
+    if (job) {
+      navigate(job.deleted ? "Trash" : "Jobs");
+      choose(norm(job.company));
+    } else if (record) {
+      navigate("Academics");
+      focusAcademic(record);
+    }
   }
   const [ready, setReady] = useState(!native);
   const mail = useGmail(native && ready);
@@ -209,11 +308,19 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
+    if (native && ready)
+      invoke<boolean>("background_mode", { enable: null })
+        .then(setBackground)
+        .catch(() => setBackground(false));
+  }, [native, ready]);
+  useEffect(() => {
     if (!native || !ready || !plan.enabled || pending.current) return;
     const ids = dueIds(events, plan, now.getTime());
     if (ids.length) void run({ kind: "Notify", ids });
   }, [native, ready, now, plan, records, academics]);
   function update(job: Job, patch: Partial<Job>, event: string) {
+    if (patch.status)
+      offerInterview(job.id, patch.status, job.company + " · " + job.title);
     if (native) {
       void run(
         patch.status
@@ -306,14 +413,10 @@ export default function App() {
     function shortcut(e: KeyboardEvent) {
       if (!e.ctrlKey) return;
       if (document.querySelector(".academic dialog[open]")) return;
-      if (
-        document.querySelector(".planner form.pad, .planner .pad form") &&
-        e.key === "Enter"
-      ) {
+      const taskForm = document.querySelector<HTMLFormElement>("form.taskform");
+      if (taskForm && e.key === "Enter") {
         e.preventDefault();
-        document
-          .querySelector<HTMLFormElement>(".planner .pad form")
-          ?.requestSubmit();
+        taskForm.requestSubmit();
         return;
       }
       const academicSearch = document.getElementById(
@@ -423,21 +526,31 @@ export default function App() {
           <Check className="logo" />
           {!small && "ApplyTrack"}
         </strong>
-        {(Object.keys(pages) as Page[]).map((name) => {
-          const Icon = pages[name];
-          return (
-            <button
-              key={name}
-              title={name}
-              aria-label={name}
-              aria-current={page === name ? "page" : undefined}
-              onClick={() => navigate(name)}
-            >
-              <Icon />
-              {!small && name}
-            </button>
-          );
-        })}
+        {sections.map(([section, names]) => (
+          <div
+            key={section}
+            className="section"
+            role="group"
+            aria-label={section}
+          >
+            {!small && <small>{section}</small>}
+            {(names as Page[]).map((name) => {
+              const Icon = pages[name];
+              return (
+                <button
+                  key={name}
+                  title={name}
+                  aria-label={name}
+                  aria-current={page === name ? "page" : undefined}
+                  onClick={() => navigate(name)}
+                >
+                  <Icon />
+                  {!small && name}
+                </button>
+              );
+            })}
+          </div>
+        ))}
         <button
           title="Toggle sidebar"
           aria-label="Toggle sidebar"
@@ -512,10 +625,16 @@ export default function App() {
           )
         ) : page === "Calendar" ? (
           <Planner
+            key={agenda}
             events={events}
             plan={plan}
             targets={targets}
-            save={savePlan}
+            act={act}
+            openRecord={openRecord}
+            exportIcs={exportIcs}
+            background={
+              native ? { on: background, set: toggleBackground } : undefined
+            }
             busy={busy}
             native={native}
             initialFilter={agenda}
@@ -693,9 +812,10 @@ export default function App() {
               </section>
             )}
             {page === "Overview" && (
-              <Summary
+              <TodayList
                 events={events}
-                open={(f) => {
+                props={{ plan, targets, busy, native, act, openRecord }}
+                openCalendar={(f) => {
                   navigate("Calendar");
                   setAgenda(f);
                 }}
@@ -1131,6 +1251,29 @@ export default function App() {
           </>
         )}
       </main>
+      {interview && (
+        <div className="overlay" role="dialog" aria-label="Schedule interview">
+          <section className="pad panel">
+            <p>
+              Moved to an interview stage. Add the date and time now so you get
+              reminders, or skip and add it later in the calendar.
+            </p>
+            <TaskForm
+              task={interview}
+              targets={targets}
+              busy={busy}
+              heading="Schedule the interview"
+              cancelLabel="Skip for now"
+              onCancel={() => askInterview(null)}
+              onSave={async (task) => {
+                const ok = await act({ kind: "Task", task });
+                if (ok) askInterview(null);
+                return ok;
+              }}
+            />
+          </section>
+        </div>
+      )}
       <dialog
         ref={dialog}
         aria-label={editing ? "Edit job" : "Add job"}
@@ -1199,6 +1342,12 @@ export default function App() {
             const another =
               (e.nativeEvent as SubmitEvent).submitter?.id === "another";
             if (!(await save([job], editing?.id))) return;
+            if (editing && editing.status !== job.status)
+              offerInterview(
+                editing.id,
+                job.status,
+                job.company + " · " + job.title,
+              );
             if (another) {
               reset((n) => n + 1);
               suggest("");

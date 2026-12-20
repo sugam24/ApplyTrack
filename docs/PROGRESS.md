@@ -123,3 +123,23 @@ Simulated and native checks (this machine, Ubuntu 26.04.1 GNOME Wayland):
 Not verified here (needs the user, see docs/RELEASE.md): live sync of nonempty test mail through review, approval and undo; Reconnect against Google after real expiry; Google-side revocation; hands-on keyboard and screen reader pass; native dialogs, drag and drop and notification display on the host desktop.
 
 Next step for another agent: run the remaining live acceptance with the user, then commit any fixes. Tagging v1.0.0 needs the user's explicit request.
+
+## Calendar and daily-use pass (Claude, 2026-12-20, branch claude/usability-calendar)
+
+Built on top of claude/v1.0.0-release after a usability review. The user asked for a friendlier app where data reliability comes first. Nothing pushed or tagged. The connected test profile, its keyring entry and target/release were not touched; the release build for checks went to .native/usability-build.
+
+Changes:
+- Reliability. Calendar edits are sent to Rust one item at a time (Task, Untask, Mark, Reminders actions) instead of replacing the whole plan, so a stale screen can no longer overwrite a task added meanwhile, for example by Gmail review. Tasks gain optional notes, place and length; 1.0.0 records load unchanged.
+- Time zones. Browsers report old ICU names such as Asia/Katmandu, which Ubuntu's tzdata no longer ships and Rust rejected. Zones are now saved under their current names.
+- Calendar. Agenda grouped into Overdue, Today, Tomorrow, Next 7 days and Later, with completed items hidden. Each deadline shows once with a countdown; the 30/14/7/1-day offsets only drive notifications and stop once the deadline is done. Week view has an hourly grid and All day row, month cells show colour-coded items with times. Item panel with details, linked record, snooze choices, edit and delete. Searchable time zone list.
+- Interviews. Moving a job, PhD application or professor to Interview, Final interview or Meeting offers to schedule it, unless one is already planned.
+- Academic dates. Recommender reminder dates (until a letter arrives) and expected decision dates appear.
+- Export. One-way .ics export of the current filter or a single item, saved through a zenity dialog in Rust.
+- Background. One switch adds a login entry (~/.config/autostart/applytrack.desktop), a tray icon with Open and Quit, close-to-tray and a hidden start. A per-profile Unix socket makes a second launch show the running window. Debian package now depends on libayatana-appindicator3-1.
+- Overview shows a Today list with Done and Snooze. Sidebar is grouped into Daily, Records and Setup.
+
+Checks on this machine (Ubuntu 26.04.1, GNOME Wayland):
+- Frontend simulation: 33 jsdom tests passed (agenda, delete, reopen, interview prompt, hidden reminders, countdown, .ics output, per-item changes, zone names). npm run build passed. Browser preview inspected in Agenda, Week, Month, panel and Overview.
+- Native: 37 standard Rust tests passed, including per-item changes against old records and the login entry. Release build with --smoke-test reached frontend ready. scripts/check-desktop.sh (private D-Bus, disposable keyring, throwaway folders) passed handoff to a running instance, stale socket recovery after a crash, background start and launcher handoff to it.
+
+Not verified: the tray icon's appearance and menu on the user's own panel, GNOME Calendar and Google Calendar opening a real export, and notification display while hidden. No new .deb was built.

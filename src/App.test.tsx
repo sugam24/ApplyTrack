@@ -218,16 +218,22 @@ it("links five professors to a PhD, edits its checklist and tracks an independen
   expect(screen.getByText("Independent Award")).toBeTruthy();
 }, 15000);
 
-it("drills into a dashboard count, completes a task and navigates calendar views", async () => {
+it("drills into a dashboard count, completes, reopens and deletes a task and navigates calendar views", async () => {
   render(<App />);
   fireEvent.click(screen.getByText("Calendar"));
-  fireEvent.click(screen.getByText(/Add task/));
-  fireEvent.change(screen.getByLabelText("Task title"), {
+  fireEvent.click(screen.getByText("+ Add"));
+  const form = screen.getByRole("region", { name: "New item" });
+  fireEvent.change(within(form).getByLabelText("Title"), {
     target: { value: "Prepare transcript" },
   });
-  fireEvent.click(screen.getByText("Save task"));
+  fireEvent.change(within(form).getByLabelText("Notes"), {
+    target: { value: "Certified copy" },
+  });
+  fireEvent.click(within(form).getByText("Save"));
   await screen.findByText("Prepare transcript");
   fireEvent.click(screen.getByText("Overview"));
+  expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
+  expect(screen.getByText("Prepare transcript")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /1 Today/ }));
   expect(screen.getByText("Prepare transcript")).toBeTruthy();
   fireEvent.click(screen.getByText("Done"));
@@ -235,11 +241,68 @@ it("drills into a dashboard count, completes a task and navigates calendar views
   fireEvent.change(screen.getByLabelText("Filter agenda"), {
     target: { value: "Completed" },
   });
-  expect(screen.getByText("Prepare transcript")).toBeTruthy();
+  fireEvent.click(screen.getByText("Prepare transcript"));
+  expect(screen.getByText("Certified copy")).toBeTruthy();
+  const panel = screen.getByRole("region", { name: "Item details" });
+  fireEvent.click(within(panel).getByText("Reopen"));
+  window.confirm = () => true;
+  fireEvent.click(within(panel).getByText("Delete"));
+  await waitFor(() =>
+    expect(screen.queryByText("Prepare transcript")).toBeNull(),
+  );
+  fireEvent.change(screen.getByLabelText("Filter agenda"), {
+    target: { value: "" },
+  });
+  expect(screen.queryByText("Prepare transcript")).toBeNull();
   fireEvent.click(screen.getByText("Week"));
-  expect(screen.getByText("Mon")).toBeTruthy();
+  expect(screen.getByText("All day")).toBeTruthy();
+  expect(screen.getByText("07:00")).toBeTruthy();
   fireEvent.click(screen.getByText("Month"));
   expect(screen.getByText("Sun")).toBeTruthy();
+});
+it("offers to schedule the interview when a job reaches the interview stage", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  fireEvent.change(screen.getByLabelText("Company"), {
+    target: { value: "Northwind" },
+  });
+  fireEvent.change(screen.getByLabelText("Role"), {
+    target: { value: "Analyst" },
+  });
+  fireEvent.click(screen.getByText("Save job"));
+  fireEvent.change(screen.getByLabelText("Status for Analyst"), {
+    target: { value: "Interview" },
+  });
+  const prompt = screen.getByRole("dialog", { name: "Schedule interview" });
+  const later = new Date(Date.now() + 3 * 86400000);
+  const date = new Date(later.getTime() - later.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+  fireEvent.change(within(prompt).getByLabelText("Date"), {
+    target: { value: date },
+  });
+  fireEvent.change(within(prompt).getByLabelText(/^Time/), {
+    target: { value: "10:30" },
+  });
+  fireEvent.change(within(prompt).getByLabelText("Where (link or place)"), {
+    target: { value: "Video call" },
+  });
+  fireEvent.click(within(prompt).getByText("Save"));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Schedule interview" }),
+    ).toBeNull(),
+  );
+  fireEvent.click(screen.getByText("Calendar"));
+  expect(screen.getByText("Interview · Northwind · Analyst")).toBeTruthy();
+  // Moving to Final interview with an interview already planned asks nothing.
+  fireEvent.click(screen.getByText("Jobs"));
+  fireEvent.change(screen.getByLabelText("Status for Analyst"), {
+    target: { value: "Final interview" },
+  });
+  expect(
+    screen.queryByRole("dialog", { name: "Schedule interview" }),
+  ).toBeNull();
 });
 it("navigates to analytics and exposes a keyboard focus target and text preference", () => {
   render(<App />);
