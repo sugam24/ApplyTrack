@@ -69,3 +69,9 @@ The local desktop build includes message preview, inspection, per-message consen
 1. Use the dedicated synthetic Gmail account described in README.md to check consent, token refresh and revocation, offline retry, actual MIME responses, sender rules and historical import. Inspect test logs for synthetic identifiers. Keep primary Gmail disconnected. Header matching is heuristic and does not authenticate senders.
 2. Check full keyboard-only navigation, readable scaling, notifications, drag and drop, external viewing and native dialogs on the target desktop. Check that counts match the imported test records and undo works after a restart.
 3. Perform a clean system installation, launcher start and upgrade on a disposable desktop profile. Verify backup recovery there before tagging v1.0.0. No release has been published.
+
+## Packaged upgrade rehearsal after 0.9.0
+
+Native checks passed on Wayland using the extracted 0.6.0 and 0.9.0 desktop packages. A Rust fixture inserted a synthetic job in the old encrypted profile. The upgraded database and one pre-upgrade snapshot passed integrity checks. The job ID survived upgrade, restart and restoration into a fresh profile. Startup logs contained none of the checked synthetic identifiers or token field names. This limited check did not exercise live Gmail. The private session reported FUSE mount and PipeWire warnings, so native document portal behavior remains unverified. The 27 standard Rust tests also passed.
+
+No frontend changes or additional browser checks in this step. System installation and menu launch remain separate acceptance steps.

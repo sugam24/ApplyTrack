@@ -811,6 +811,55 @@ mod tests {
         assert_eq!(loaded.plan, jobs.plan);
     }
 
+    #[test]
+    #[ignore = "Requires scripts/check-upgrade.sh and its isolated Secret Service"]
+    fn packaged_upgrade() -> Result<()> {
+        let root = PathBuf::from(std::env::var("APPLYTRACK_UPGRADE_ROOT")?);
+        assert_eq!(root, PathBuf::from(std::env::var("HOME")?));
+        assert!(root.starts_with("/tmp"));
+        let profile = root.join("data/dev.applytrack.desktop/desktop");
+        let path = profile.join("jobs.db");
+        let key = profile_key("desktop", true)?;
+        let db = connect(&path, &key, true)?;
+        verify(&db)?;
+        match std::env::var("APPLYTRACK_UPGRADE_STEP")?.as_str() {
+            "seed" => {
+                assert_eq!(version(&db)?, 5);
+                drop(db);
+                let db = connect(&path, &key, false)?;
+                let tx = db.unchecked_transaction()?;
+                save(&tx, None, sample())?;
+                tx.commit()?;
+            }
+            "verify" => {
+                assert_eq!(version(&db)?, 7);
+                let snapshots = fs::read_dir(&profile)?.collect::<std::io::Result<Vec<_>>>()?;
+                let mut old = snapshots
+                    .iter()
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v7-"));
+                let backup = connect(
+                    &old.next().ok_or("Missing upgrade snapshot")?.path(),
+                    &key,
+                    true,
+                )?;
+                assert!(old.next().is_none());
+                verify(&backup)?;
+                assert_eq!(version(&backup)?, 5);
+                for source in [&backup, &db] {
+                    let count:i64=source.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
+                    assert_eq!(count, 1);
+                }
+                let fresh = tempfile::tempdir()?;
+                let mut recovered =
+                    Store::open(fresh.path().into(), |_| Ok("synthetic-recovery".into()))?;
+                recovered.restore(&backup)?;
+                assert_eq!(recovered.jobs()?[0].details["jobId"], "TEST-42");
+            }
+            _ => return Err("Unexpected upgrade step".into()),
+        }
+        Ok(())
+    }
+
     fn academic_record(
         kind: &str,
         name: &str,

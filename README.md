@@ -129,3 +129,13 @@ Use a synthetic mailbox only. In **Gmail**, select **Sync now**. A full scan can
 In **Jobs**, expand **Table options & bulk changes** to choose sorting, save a status filter, show one optional column or change selected job stages. History includes linked tasks and documents. Ctrl+K from Overview opens job search with matching academics, tasks and document names. In Academics the shortcut searches the current tab. Settings can restore the getting started guide or enlarge text.
 
 **Analytics** groups active records by applied or submitted date. Set both endpoints for an inclusive cohort. Undated records, archived entries and trash are excluded. The response metric uses imported substantive events. Manually changing a job stage cannot supply a dated email reply. Professor responses use logged replies following outreach. Funding summarizes the funding flag for contacted professors.
+
+## Packaged upgrade rehearsal
+
+On Wayland, build the Rust tests as described above. Use the executable path printed by Cargo on the Running unittests line, relative to src-tauri. From the repository root run the following, replacing HASH with that build's suffix.
+
+```bash
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_0.9.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
+```
+
+Use trusted local builds only. The script opens and stops three desktop windows in a temporary home with a private D-Bus and keyring. Leave those windows alone while the Rust test seeds a synthetic job, verifies the upgrade from schema 5 to 7 and restores the pre-upgrade snapshot. The script removes its temporary profile on exit.
