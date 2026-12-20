@@ -135,7 +135,7 @@ Changes:
 - Interviews. Moving a job, PhD application or professor to Interview, Final interview or Meeting offers to schedule it, unless one is already planned.
 - Academic dates. Recommender reminder dates (until a letter arrives) and expected decision dates appear.
 - Export. One-way .ics export of the current filter or a single item, saved through a zenity dialog in Rust.
-- Background. One switch adds a login entry (~/.config/autostart/applytrack.desktop), a tray icon with Open and Quit, close-to-tray and a hidden start. A per-profile Unix socket makes a second launch show the running window. Debian package now depends on libayatana-appindicator3-1.
+- Background. One switch adds a login entry (~/.config/autostart/applytrack.desktop), a tray icon with Open and Quit, close-to-tray and a hidden start. A per-profile Unix socket makes a second launch show the running window. The Tauri bundler adds the libayatana-appindicator3-1 dependency; building the .deb needs a pkg-config entry for it (a local stub in .native works with the installed runtime library).
 - Overview shows a Today list with Done and Snooze. Sidebar is grouped into Daily, Records and Setup.
 
 Checks on this machine (Ubuntu 26.04.1, GNOME Wayland):
