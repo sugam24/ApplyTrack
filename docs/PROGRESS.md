@@ -154,6 +154,12 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.5.1: control states polished
+
+- The user reported a double box around fields while typing, and a selected tab (Scholarships) that did not look selected. They asked for a pass over such glitches everywhere, with no layout changes.
+- Causes and fixes: text fields got the global focus outline on top of their own ring (fields now keep only their ring, or their box's); hovering the chosen option of a segmented switch erased its highlight because the hover rule was more specific (the chosen option now keeps its look, and its count turns accent); the row ⋯ menu inherited the table cell's nowrap and laid its items side by side; menus that open upward were placed a full list height above their button (now anchored to the button), and right-aligned menus were shifted left; a list could run 4px past the window bottom; dialogs opened with a ring on the X button (they now start in the first field, or on the window); the CV drop form had a "Company" heading over a "Company" field.
+- Native checks (WebKitGTK 4.1, 1846×1006, dark and light): a script that compares every selected option with its neighbours, with and without a simulated pointer over it, focuses every field to look for a second outline, and opens every pop-up on each page to check it stays in the window and in one column. All pass (one hit is a menu inside a closed "Earlier drops" section, which nobody can open). Browser checks: vitest 46/46, `npm run build`. cargo test unchanged from 1.5.0.
+
 ## 1.5.0: age badges, remembered filters, several keywords, export one record
 
 - The user picked three ideas: a "days since applied" badge, remembering each page's filters (with search by several keywords), and exporting one record as text or PDF.

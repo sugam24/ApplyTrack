@@ -25,7 +25,8 @@ import {
 
 /* ---------- popover placement ---------- */
 
-type Place = { top: number; left: number; width: number; maxHeight: number };
+/** Where a popover sits: under its button, or above it (anchored by its bottom edge) when there is no room below. */
+type Place = { top?: number; bottom?: number; left: number; width: number; maxHeight: number; end: number };
 /** Fixed position under (or above) an anchor, kept inside the window. */
 function usePlace(
   anchor: React.RefObject<HTMLElement | null>,
@@ -46,7 +47,8 @@ function usePlace(
         width,
         maxHeight,
         left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
-        top: up ? Math.max(8, r.top - 6 - maxHeight) : r.bottom + 6,
+        end: r.right,
+        ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
       });
     };
     measure();
@@ -229,7 +231,7 @@ export function Select({
         <div
           ref={pop}
           className="popover"
-          style={place ? { ...place, maxHeight: undefined } : { visibility: "hidden" }}
+          style={place ? { top: place.top, bottom: place.bottom, left: place.left, width: place.width } : { visibility: "hidden" }}
         >
           {search && (
             <div className="popsearch">
@@ -253,7 +255,7 @@ export function Select({
             aria-label={label}
             aria-labelledby={label ? undefined : buttonId}
             className="options-list"
-            style={{ maxHeight: (place?.maxHeight ?? 300) - (search ? 52 : 0) }}
+            style={{ maxHeight: (place?.maxHeight ?? 300) - 12 - (search ? 52 : 0) }}
           >
             {!shown.length && <p className="none">No matches</p>}
             {shown.map((o, i) => {
@@ -334,7 +336,7 @@ export function Menu({
           className="popover menu"
           style={
             place
-              ? { top: place.top, left: Math.max(8, place.left + (button.current?.offsetWidth ?? 0) - place.width), width: place.width }
+              ? { top: place.top, bottom: place.bottom, maxHeight: place.maxHeight, overflowY: "auto", left: Math.max(8, Math.min(place.end, window.innerWidth - 8) - place.width), width: place.width }
               : { visibility: "hidden" }
           }
         >
@@ -738,7 +740,7 @@ export function DateField({
         <div
           ref={pop}
           className="popover datepop"
-          style={place ? { top: place.top, left: place.left } : { visibility: "hidden" }}
+          style={place ? { top: place.top, bottom: place.bottom, left: place.left } : { visibility: "hidden" }}
         >
           <MonthPicker
             value={current}
@@ -832,7 +834,7 @@ export function TimeField({
         <div
           ref={pop}
           className="popover timepop"
-          style={place ? { top: place.top, left: place.left, width: place.width } : { visibility: "hidden" }}
+          style={place ? { top: place.top, bottom: place.bottom, left: place.left, width: place.width } : { visibility: "hidden" }}
           role="listbox"
           aria-label={label}
         >
@@ -938,12 +940,25 @@ export function Modal({
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal();
+      // The browser puts focus on the first button, which is Close: a ring on the X looks like a mistake.
+      // Start in the first field instead, or on the window itself when there is nothing to type in.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.getAttribute("aria-label") === "Close") {
+        const field = d.querySelector<HTMLElement>(
+          '.modalbody input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([disabled]), .modalbody textarea:not([disabled])',
+        );
+        if (field && !d.classList.contains("side")) field.focus();
+        else d.focus();
+      }
+    }
     if (!open && d.open) d.close();
   }, [open]);
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       aria-label={label ?? (typeof title === "string" ? title : undefined)}
       className={(wide ? "wide " : "") + (side ? "side " : "") + (className ?? "")}
       onCancel={(e) => {

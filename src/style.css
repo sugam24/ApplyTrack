@@ -243,6 +243,12 @@ input[type="file"] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* Text fields draw their own ring (or their box does), so they never get a second outline. */
+.shell input:not([type="checkbox"], [type="radio"]):focus-visible,
+.shell textarea:focus-visible,
+.shell select:focus-visible {
+  outline: none;
+}
 #page-heading:focus {
   outline: none;
 }
@@ -602,13 +608,19 @@ main {
   font-weight: 560;
 }
 .seg button:hover:not(:disabled) {
-  background: transparent;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--ink);
 }
-.seg button[aria-checked="true"] {
+/* The chosen option keeps its look while the pointer is over it. */
+.seg button[aria-checked="true"],
+.seg button[aria-checked="true"]:hover:not(:disabled) {
   background: var(--raised);
   color: var(--ink);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+.seg button[aria-checked="true"] b {
+  background: var(--wash);
+  color: var(--accent);
 }
 .seg button b {
   font-size: 11.5px;
@@ -798,6 +810,19 @@ main {
 }
 .popover.menu {
   min-width: 190px;
+  display: flex;
+  flex-direction: column;
+}
+/* A popover opened from a table cell or a heading never takes on that place's text style. */
+.popover {
+  white-space: normal;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.popover.menu button + button,
+.records td.actions .popover button + button {
+  margin-left: 0;
 }
 .popover.menu button.danger {
   color: var(--danger);
@@ -1021,6 +1046,7 @@ main {
 }
 .numchips:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--wash);
 }
 .numchip {
   display: inline-flex;
@@ -2914,7 +2940,8 @@ input::-webkit-calendar-picker-indicator {
   padding-left: 10px;
   padding-right: 10px;
 }
-.seg button[aria-checked="true"] {
+.seg button[aria-checked="true"],
+.seg button[aria-checked="true"]:hover:not(:disabled) {
   background: light-dark(#ffffff, #3b3f55);
   color: var(--ink);
 }
@@ -3281,4 +3308,10 @@ td small.since {
     color: #777;
     font-size: 9pt;
   }
+}
+
+dialog:focus,
+dialog:focus-visible,
+.shell dialog:focus-visible {
+  outline: none;
 }

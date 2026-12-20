@@ -492,7 +492,7 @@ export function DropForm({
           </p>
         )}
         <section className="formsec">
-          <h3>Company</h3>
+          <h3>Drop</h3>
           <div className="grid">
             <Field label="Company">
               <input
