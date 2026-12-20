@@ -270,7 +270,15 @@ export default function App() {
         ),
       );
   }
+  /* A short "Undo" after moving something to the trash or the archive. */
+  const [undoable, setUndoable] = useState<{ text: string; revert: () => void } | null>(null);
+  useEffect(() => {
+    if (!undoable) return;
+    const t = window.setTimeout(() => setUndoable(null), 8000);
+    return () => window.clearTimeout(t);
+  }, [undoable]);
   function trashJob(job: Job, deleted: boolean) {
+    setUndoable(deleted ? { text: `Moved “${job.company} · ${job.title}” to the trash.`, revert: () => trashJob(job, false) } : null);
     if (native) void run({ kind: "Trash", id: job.id, deleted });
     else
       setRecords((rs) =>
@@ -424,6 +432,7 @@ export default function App() {
     else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, status } : d)));
   }
   function trashDrop(drop: CvDrop, deleted: boolean) {
+    setUndoable(deleted ? { text: `Moved the CV drop at “${drop.company}” to the trash.`, revert: () => trashDrop(drop, false) } : null);
     if (native) void run({ kind: "DropTrash", id: drop.id, deleted });
     else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, deleted } : d)));
   }
@@ -442,6 +451,8 @@ export default function App() {
     )
       record = { ...record, body: { ...record.body, fields: { ...record.body.fields, "Submitted on": todayIso() } } };
     if (before && before.status !== record.status) offerInterview(record.id, record.status, record.name);
+    if (before && !before.archived && record.archived)
+      setUndoable({ text: `Archived “${record.name}”.`, revert: () => void saveAcademic({ ...record, archived: false }) });
     if (native) {
       if (!(await run({ kind: "Academic", record }))) return false;
       for (const file of files?.upload ?? [])
@@ -702,6 +713,20 @@ export default function App() {
               {notice}
               <button className="link" onClick={() => message("")}>
                 Dismiss
+              </button>
+            </p>
+          )}
+          {undoable && !undo && (
+            <p role="status" className="toast">
+              {undoable.text}
+              <button
+                className="link"
+                onClick={() => {
+                  undoable.revert();
+                  setUndoable(null);
+                }}
+              >
+                Undo
               </button>
             </p>
           )}

@@ -80,6 +80,18 @@ pub fn list(db: &Connection) -> Result<Vec<CvDrop>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Where a CV was left: a web page, an email address or a place. Only a link with
+/// another scheme (javascript:, file: …) is refused.
+fn place(value: &str) -> Result<()> {
+    if value.chars().any(char::is_whitespace) {
+        return Ok(());
+    }
+    match tauri::Url::parse(value) {
+        Ok(u) if !matches!(u.scheme(), "http" | "https" | "mailto") => Err("Invalid link".into()),
+        _ => Ok(()),
+    }
+}
+
 fn web(value: &str) -> Result<()> {
     if !value.is_empty() && !matches!(tauri::Url::parse(value)?.scheme(), "http" | "https") {
         return Err("Invalid link".into());
@@ -107,7 +119,7 @@ pub fn save(tx: &Connection, mut drop: CvDrop, uploads: Vec<Upload>) -> Result<S
     chrono::NaiveDate::parse_from_str(&drop.dropped, "%Y-%m-%d")?;
     let url = drop.url.trim().to_owned();
     let website = drop.website.trim().to_owned();
-    web(&url)?;
+    place(&url)?;
     web(&website)?;
     let id = if drop.id.is_empty() {
         let id = uuid::Uuid::new_v4().to_string();

@@ -2,6 +2,7 @@
    native <select> and date inputs with its own colours and popups, so the app
    uses these instead. Each one keeps a hidden input when given a name, so
    forms can still read them with FormData. */
+import { invoke } from "@tauri-apps/api/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -70,8 +71,13 @@ function useDismiss(
     const down = (e: Event) => {
       if (!inside(e.target)) close();
     };
+    // Only a scroll that moves the button away closes the list: a text field scrolling
+    // to its caret, or another list scrolling, leaves it open.
     const scroll = (e: Event) => {
-      if (!inside(e.target)) close();
+      const t = e.target;
+      const anchor = refs[0]?.current;
+      if (inside(t) || !anchor) return;
+      if (t === document || (t instanceof Node && t.contains(anchor))) close();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -937,10 +943,71 @@ export function Modal({
   className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  /* A form is "changed" when what it shows differs from how it looked before the first
+     key press or click in it. Closing a changed form asks first. */
+  const before = useRef<string | null>(null);
+  const [asking, ask] = useState(false);
+  const [problem, setProblem] = useState("");
+  const keep = useRef<HTMLButtonElement>(null);
+  const shown = () => {
+    const forms = [...(ref.current?.querySelectorAll("form") ?? [])];
+    return forms
+      .map((f) => {
+        const values = [...f.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")]
+          .filter((i) => i.type !== "file" && !i.closest(".popover"))
+          .map((i) => (i.type === "checkbox" || i.type === "radio" ? String((i as HTMLInputElement).checked) : i.value));
+        const words = (n: HTMLElement) => n.innerText ?? n.textContent ?? "";
+        let text = words(f);
+        for (const n of f.querySelectorAll<HTMLElement>('[role="alert"], .callout, .popover')) text = text.replace(words(n), "");
+        return values.join("\u0001") + "\u0002" + text.replace(/\s+/g, " ").trim();
+      })
+      .join("\u0003");
+  };
+  const interacted = useRef(false);
+  const remember = () => {
+    if (interacted.current) return;
+    interacted.current = true;
+    before.current = shown();
+  };
+  const [quitting, setQuitting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const entry = {
+      changed: () => before.current !== null && shown() !== before.current,
+      askQuit: () => {
+        setQuitting(true);
+        ask(true);
+      },
+    };
+    openForms.add(entry);
+    return () => {
+      openForms.delete(entry);
+    };
+  }, [open]);
+  const attemptClose = () => {
+    if (busy) return;
+    setQuitting(false);
+    if (before.current !== null && shown() !== before.current) {
+      ask(true);
+      return;
+    }
+    onClose();
+  };
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
+      before.current = null;
+      interacted.current = false;
+      ask(false);
+      setProblem("");
+      // Remember how the form looked once it has filled in its defaults.
+      window.setTimeout(() => {
+        if (!interacted.current) before.current = shown();
+      }, 60);
       d.showModal();
       // The browser puts focus on the first button, which is Close: a ring on the X looks like a mistake.
       // Start in the first field instead, or on the window itself when there is nothing to type in.
@@ -963,10 +1030,43 @@ export function Modal({
       className={(wide ? "wide " : "") + (side ? "side " : "") + (className ?? "")}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        // A file picker that was cancelled sends its own "cancel" event, which bubbles up to here:
+        // only Escape on the window itself closes it.
+        if (e.target !== e.currentTarget) return;
+        if (asking) ask(false);
+        else attemptClose();
       }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+        if (e.target === e.currentTarget) attemptClose();
+      }}
+      onPointerDownCapture={remember}
+      onKeyDownCapture={remember}
+      onInputCapture={() => setProblem("")}
+      onInvalidCapture={(e) => {
+        // WebKitGTK does not always show the browser's own "fill in this field" bubble,
+        // so say which field is missing and bring it into view.
+        const el = e.target as HTMLInputElement;
+        if (problem && problem.startsWith("Fill in")) return;
+        const name =
+          el.closest(".field")?.querySelector(".flabel")?.textContent ||
+          el.getAttribute("aria-label") ||
+          el.placeholder ||
+          "the highlighted field";
+        setProblem(`Fill in “${name.trim()}” or remove it, then save again.`);
+        el.closest("form")?.classList.add("tried");
+        el.scrollIntoView?.({ block: "center" });
+      }}
+      onSubmitCapture={() => setProblem("")}
+      onClickCapture={(e) => {
+        const t = e.target as HTMLElement;
+        const b = t.closest?.("button");
+        if (!b || !t.closest("form")) return;
+        // Every form's own Cancel button goes through the same check as the X and Escape.
+        if (b.type === "button" && b.textContent?.trim() === "Cancel") {
+          e.preventDefault();
+          e.stopPropagation();
+          attemptClose();
+        }
       }}
     >
       {open && (
@@ -978,18 +1078,58 @@ export function Modal({
               className="icon"
               aria-label="Close"
               disabled={busy}
-              onClick={onClose}
+              onClick={attemptClose}
             >
               <X />
             </button>
           </header>
           <div className="modalbody">{children}</div>
+          {problem && (
+            <p role="alert" className="modalproblem">
+              {problem}
+            </p>
+          )}
           {footer && <footer className="modalfoot">{footer}</footer>}
+          {asking && (
+            <div className="discard" role="alertdialog" aria-label="Discard changes?">
+              <p>
+                <b>{quitting ? "Close ApplyTrack without saving?" : "Discard what you entered?"}</b> This form is not saved yet.
+              </p>
+              <button ref={keep} type="button" onClick={() => ask(false)}>
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className="primary danger-fill"
+                onClick={() => {
+                  ask(false);
+                  before.current = null;
+                  interacted.current = true;
+                  if (quitting) void invoke("close_now");
+                  else onClose();
+                }}
+              >
+                {quitting ? "Close without saving" : "Discard"}
+              </button>
+            </div>
+          )}
         </>
       )}
     </dialog>
   );
 }
+
+/* Open forms, so closing the whole window can ask first too. */
+const openForms = new Set<{ changed: () => boolean; askQuit: () => void }>();
+if (typeof window !== "undefined")
+  (window as unknown as { __applytrackClose?: () => void }).__applytrackClose = () => {
+    const unsaved = [...openForms].find((f) => f.changed());
+    if (unsaved) {
+      unsaved.askQuit();
+      void invoke("close_asked");
+    }
+    else void invoke("close_now");
+  };
 
 /** A labelled form row. */
 export function Field({

@@ -229,6 +229,25 @@ pub async fn export_text(text: String, name: String) -> std::result::Result<(), 
     .map_err(|e| e.to_string())
 }
 
+/// Set once the page has agreed that the window may close.
+pub static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A close request is waiting for the page's answer.
+pub static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The page answered a close request by asking the person; the next close asks again.
+#[tauri::command]
+pub fn close_asked() {
+    PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Closes the window after the page has checked that no form holds unsaved changes.
+#[tauri::command]
+pub fn close_now(window: tauri::WebviewWindow) {
+    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = window.close();
+}
+
 /// Opens the system print window for the page, where "Print to File" saves a PDF.
 #[tauri::command]
 pub fn print_page(window: tauri::WebviewWindow) -> std::result::Result<(), String> {

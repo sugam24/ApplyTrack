@@ -65,6 +65,16 @@ fn main() {
                 if desktop::background() && window.app_handle().tray_by_id("applytrack").is_some() {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if !desktop::CLOSING.load(std::sync::atomic::Ordering::SeqCst)
+                    && !desktop::PENDING.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    // Let the page ask first when a form has unsaved changes. If the page
+                    // cannot be reached, or did not answer the last request, the window closes.
+                    if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                        if w.eval("window.__applytrackClose ? window.__applytrackClose() : window.__TAURI_INTERNALS__.invoke('close_now')").is_ok() {
+                            api.prevent_close();
+                        }
+                    }
                 }
             }
         })
@@ -81,6 +91,8 @@ fn main() {
             desktop::export_calendar,
             desktop::export_text,
             desktop::print_page,
+            desktop::close_now,
+            desktop::close_asked,
             desktop::open_link
         ])
         .build(tauri::generate_context!())

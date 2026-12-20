@@ -307,9 +307,7 @@ function DropCard({ thread }: { thread: DropThread }) {
         {d.url && (
           <div>
             <dt>Where</dt>
-            <dd>
-              <LinkOut url={d.url} />
-            </dd>
+            <dd>{/^https?:\/\//i.test(d.url) ? <LinkOut url={d.url} /> : d.url}</dd>
           </div>
         )}
         {d.contact && (
@@ -440,15 +438,17 @@ export function DropForm({
       deleted: false,
       serial: drop?.serial ?? 0,
     };
-    for (const k of ["url", "website"] as const)
-      if (next[k] && !/^https?:\/\/[^\s]+\.[^\s]+/.test(next[k])) {
-        report(
-          k === "url"
-            ? "The drop page link does not look like a web address."
-            : "The website does not look like a web address.",
-        );
-        return;
-      }
+    // "Where you dropped it" may be a page, an email address or a place, so only a link
+    // with some other scheme (like javascript:) is refused there.
+    const otherScheme = !/\s/.test(next.url) && /^[a-z][a-z0-9+.-]*:/i.test(next.url) && !/^(https?|mailto):/i.test(next.url);
+    if (next.url && (otherScheme || (/^https?:\/\//i.test(next.url) && !/^https?:\/\/[^\s]+\.[^\s]+/.test(next.url)))) {
+      report("The drop page link does not look like a web address.");
+      return;
+    }
+    if (next.website && !/^https?:\/\/[^\s]+\.[^\s]+/.test(next.website)) {
+      report("The website does not look like a web address.");
+      return;
+    }
     const uploads: DropUpload[] = [];
     const c = cv.current;
     if (c.mode === "file") {

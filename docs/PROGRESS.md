@@ -154,6 +154,13 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.5.2: no lost forms, bug hunt
+
+- The user lost a half-filled Add job form by cancelling the file window, and asked for bugs to be hunted down, not only the ones they report.
+- Cause: an input type=file fires a bubbling "cancel" when its picker is dismissed; Modal treated it as Escape on the dialog. Modal now ignores cancel events from inside, and asks before closing a changed form on Esc, backdrop, the X, any form's Cancel, and the window close button (Rust CloseRequested asks the page through window.__applytrackClose; close_now / close_asked; a second close with no answer closes anyway). A form counts as changed when its field values or visible text differ from a snapshot taken at the first key or pointer press (or 60 ms after opening).
+- Also fixed: required empty rows blocked Save silently (WebKitGTK shows no validation bubble), so Modal now names the missing field; CV drop "Where" accepts email addresses and places (Rust place() refuses only non-http(s)/mailto schemes); Undo after trash/archive; useDismiss closed lists on any scroll, including a text field scrolling to its caret; calendar chips have full-title tooltips.
+- New native check: scripts/check-webkit-e2e.sh (WebKitGTK, bridge on throwaway /tmp data): forms 71, flows 26, sizes 70 at each of 1846x1006, 1280x720 and 1000x640, all passing. Browser checks: vitest 49/49, npm run build. cargo test 44 passed (new assertions for drop places).
+
 ## 1.5.1: control states polished
 
 - The user reported a double box around fields while typing, and a selected tab (Scholarships) that did not look selected. They asked for a pass over such glitches everywhere, with no layout changes.

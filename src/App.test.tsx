@@ -437,3 +437,59 @@ it("searches by several keywords and remembers filters next time", async () => {
   jobs();
   expect(screen.getByRole("button", { name: "Remove keyword analyst" })).toBeTruthy();
 });
+
+it("keeps a half-filled form when a file picker is cancelled, and asks before throwing it away", async () => {
+  render(<App />);
+  jobs();
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  const form = dialog("Add job");
+  await new Promise((r) => setTimeout(r, 100));
+  // The file picker's own "cancel" bubbles up to the window: the form must stay.
+  const picker = form.querySelector('input[type="file"]')!;
+  picker.dispatchEvent(new Event("cancel", { bubbles: true }));
+  expect(screen.getByRole("dialog", { name: "Add job" })).toBeTruthy();
+  fill("Company", "Example", form);
+  picker.dispatchEvent(new Event("cancel", { bubbles: true }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  // Escape, the X and Cancel all ask first.
+  fireEvent(dialog("Add job"), new Event("cancel"));
+  expect(screen.getByRole("alertdialog", { name: "Discard changes?" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  expect((within(dialog("Add job")).getByLabelText("Company") as HTMLInputElement).value).toBe("Example");
+  fireEvent.click(within(dialog("Add job")).getByText("Cancel"));
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  await closed("Add job");
+  // An untouched form closes straight away.
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  fireEvent.click(within(dialog("Add job")).getByRole("button", { name: "Close" }));
+  await closed("Add job");
+});
+
+it("takes an email address as where a CV was dropped, and offers Undo after the trash", async () => {
+  render(<App />);
+  jobs();
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Professional records" })).getByRole("radio", { name: /^CV drops/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Drop a CV" }));
+  const form = dialog("Drop a CV");
+  fill("Company", "Mail Labs", form);
+  fireEvent.change(within(form).getByLabelText(/^Where you dropped it/), { target: { value: "hr@mail-labs.test" } });
+  fireEvent.click(within(form).getByText("Save drop"));
+  await closed("Drop a CV");
+  const card = screen.getByRole("article", { name: "CV drop Mail Labs" });
+  expect(within(card).getByText("hr@mail-labs.test")).toBeTruthy();
+  fireEvent.click(within(card).getByRole("button", { name: /Actions for/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move to trash" }));
+  expect(screen.queryByRole("article", { name: "CV drop Mail Labs" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.getByRole("article", { name: "CV drop Mail Labs" })).toBeTruthy();
+});
+
+it("says which field is missing when the browser blocks a save", async () => {
+  render(<App />);
+  jobs();
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  const form = dialog("Add job");
+  const company = within(form).getByLabelText("Company") as HTMLInputElement;
+  fireEvent.invalid(company);
+  expect(within(dialog("Add job")).getByRole("alert").textContent).toContain("Company");
+});

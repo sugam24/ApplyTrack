@@ -1936,6 +1936,13 @@ mod tests {
         // Bad links and statuses are refused.
         let bad = drops::CvDrop { url: "javascript:alert(1)".into(), ..first.clone() };
         assert!(store.change(Action::Drop { drop: bad, uploads: vec![] }).is_err());
+        let bad = drops::CvDrop { url: "file:///etc/passwd".into(), ..first.clone() };
+        assert!(store.change(Action::Drop { drop: bad, uploads: vec![] }).is_err());
+        // "Where you dropped it" may also be an email address or a place.
+        for place in ["hr@example.test", "Front desk, Pulchowk office", "mailto:hr@example.test"] {
+            let fine = drops::CvDrop { id: list[0].id.clone(), url: place.into(), ..list[0].clone() };
+            store.change(Action::Drop { drop: fine, uploads: vec![] })?;
+        }
         assert!(store.change(Action::DropStatus { id: list[0].id.clone(), status: "Hired?".into() }).is_err());
         store.change(Action::DropStatus { id: list[0].id.clone(), status: "In touch".into() })?;
         // A backup copy keeps drops and their numbers.

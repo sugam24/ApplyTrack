@@ -563,7 +563,7 @@ function TimeGrid({
             {shown
               .filter((e) => e.date === d && e.effective.length === 10)
               .map((e) => (
-                <button key={e.id} className={"chip " + cls(e.kind)} onClick={() => open(e)}>
+                <button key={e.id} className={"chip " + cls(e.kind)} onClick={() => open(e)} title={e.title}>
                   {e.title}
                 </button>
               ))}
@@ -610,6 +610,7 @@ function TimeGrid({
                       left: 3 + overlaps * 16,
                     }}
                     onClick={() => open(e)}
+                    title={fmtTime(e) + " " + e.title}
                   >
                     <b>{fmtTime(e)}</b> {e.title}
                   </button>
