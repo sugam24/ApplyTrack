@@ -45,7 +45,7 @@ it("rejects unsupported files before saving", () => {
   expect(run).not.toHaveBeenCalled();
 });
 it("guesses the type from common file names", () => {
-  expect(guessKind("sugam_dahal_cv_JOB_ORIENTED_.pdf")).toBe("CV");
+  expect(guessKind("alex_sample_cv_JOB_ORIENTED_.pdf")).toBe("CV");
   expect(guessKind("Cover Letter - Acme.docx")).toBe("Cover letter");
   expect(guessKind("resume.pdf")).toBe("CV");
   expect(guessKind("photo.png")).toBe("");

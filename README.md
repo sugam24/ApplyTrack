@@ -17,26 +17,36 @@ Current version: **1.5.2**
 - [Build it yourself](#build-it-yourself)
 - [Checks for developers](#checks-for-developers)
 - [More documentation](#more-documentation)
+- [License](#license)
 
 ## Install
 
-ApplyTrack is installed from a `.deb` package that is built inside the project folder. It runs on Ubuntu (amd64).
+ApplyTrack runs on Ubuntu (amd64). It is installed from a `.deb` package that you build inside the project folder. No ready-made download is published yet.
 
-1. Open a terminal and go to the project folder:
+1. Open a terminal and go to the project folder. If you don't have it yet, download it first with `git clone https://github.com/sugam24/ApplyTrack.git`.
 
    ```bash
    cd ~/Projects/ApplyTrack
    ```
 
-2. Install the package:
+   Use the path where your copy is, for example `cd ApplyTrack` right after cloning.
+
+2. If you haven't built the package yet, build it now (this takes a few minutes the first time). See [Build it yourself](#build-it-yourself) for what to install beforehand.
+
+   ```bash
+   npm ci
+   npm run tauri build
+   ```
+
+3. Install the package:
 
    ```bash
    sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.5.2_amd64.deb
    ```
 
-3. Open **ApplyTrack** from the applications menu.
+4. Open **ApplyTrack** from the applications menu.
 
-Keep the `./` at the start of the path. It tells apt to install the file in this folder instead of searching online. If the file is missing, build it first (see [Build it yourself](#build-it-yourself)).
+Keep the `./` at the start of the path. It tells apt to install the file in this folder instead of searching online. 
 
 ## Update to a new version
 
@@ -185,3 +195,7 @@ Notes:
 - [Release checks](docs/RELEASE.md)
 - [Storage format changes](docs/MIGRATIONS.md)
 - Release notes: `docs/RELEASE-NOTES-<version>.md`
+
+## License
+
+ApplyTrack is released under the [MIT License](LICENSE). Copyright (c) 2026 Sugam Dahal.
