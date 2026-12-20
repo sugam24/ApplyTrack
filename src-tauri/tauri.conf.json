@@ -1,6 +1,6 @@
 {
   "productName": "ApplyTrack",
-  "version": "0.9.0",
+  "version": "1.0.0-rc.1",
   "identifier": "dev.applytrack.desktop",
   "build": {
     "beforeDevCommand": "npm run dev -- --strictPort",
@@ -26,6 +26,8 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
+    "category": "Productivity",
+    "shortDescription": "Track job applications, academic outreach and deadlines offline",
     "linux": {
       "deb": {
         "depends": [

@@ -18,4 +18,5 @@ if ldd "$binary" | grep 'not found'; then
 fi
 export XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
 timeout 30s "$binary" --smoke-test | tee "$root/launch.log"
-grep -Fx "ApplyTrack $(dpkg-deb -f "$package" Version) frontend ready" "$root/launch.log"
+version=$(dpkg-deb -f "$package" Version)
+grep -Fx "ApplyTrack ${version/~rc./-rc.} frontend ready" "$root/launch.log"

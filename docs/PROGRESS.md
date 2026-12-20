@@ -75,3 +75,12 @@ The local desktop build includes message preview, inspection, per-message consen
 Native checks passed on Wayland using the extracted 0.6.0 and 0.9.0 desktop packages. A Rust fixture inserted a synthetic job in the old encrypted profile. The upgraded database and one pre-upgrade snapshot passed integrity checks. The job ID survived upgrade, restart and restoration into a fresh profile. Startup logs contained none of the checked synthetic identifiers or token field names. This limited check did not exercise live Gmail. The private session reported FUSE mount and PipeWire warnings, so native document portal behavior remains unverified. The 27 standard Rust tests also passed.
 
 No frontend changes or additional browser checks in this step. System installation and menu launch remain separate acceptance steps.
+
+## 1.0.0-rc.1
+
+Fixed undo so that an imported submission date survives a later manual stage change. Added encrypted restart coverage, desktop package description and category, a repeatable test-profile launcher and Debian prerelease ordering. Verified that 0.9.0 sorts before 1.0.0~rc.1 and the stable 1.0.0 sorts after it.
+
+- Frontend simulation. 25 tests passed including synthetic document drops and unsupported input. TypeScript and Vite production build passed.
+- Native. Cargo check and 28 standard Rust tests passed. Four isolated cases passed separately covering disposable keyring, synthetic loopback sign-in, private notification and viewer receivers, and packaged upgrade and recovery. The notification receiver observed one generic notification across two submissions. Preview cleanup removed the temporary synthetic file.
+- Packaging. Prepared amd64 deb, apt simulation, isolated package startup, scratch dpkg install and purge, GTK desktop launcher, profile creation, 0.6.0 upgrade, restart and encrypted snapshot recovery passed. The private desktop portal reported a FUSE mount failure. This does not establish normal host portal behavior.
+- Pending. See [release checks](RELEASE.md) for live Gmail verification, interactive accessibility, native dialogs, document viewing and notification display. No stable tag yet.

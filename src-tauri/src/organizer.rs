@@ -268,3 +268,45 @@ mod tests {
         assert!(plan.validate().is_err());
     }
 }
+
+#[cfg(test)]
+mod desktop_checks {
+    use super::*;
+    #[test]
+    #[ignore = "Requires scripts/check-integrations.sh"]
+    fn notification_and_viewer() -> Result<()> {
+        let root = std::path::PathBuf::from(std::env::var("APPLYTRACK_FIXTURE")?);
+        assert_eq!(root, std::path::PathBuf::from(std::env::var("HOME")?));
+        assert!(root.starts_with("/tmp"));
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../migrations/004.sql"))?;
+        let mut p = Plan::default();
+        p.enabled = true;
+        p.save(&db)?;
+        for _ in 0..2 {
+            notify(&db, vec!["synthetic-private-id".into()])?;
+        }
+        assert_eq!(std::fs::read_to_string(root.join("received"))?, "ok");
+        let bytes = b"sample-text-only";
+        import(
+            &db,
+            "synthetic.txt".into(),
+            "CV".into(),
+            BASE64_STANDARD.encode(bytes),
+            vec![],
+        )?;
+        view(&db, hash(bytes))?;
+        for _ in 0..100 {
+            if root.join("opened").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let path = std::path::PathBuf::from(std::fs::read_to_string(root.join("opened"))?);
+        assert!(path.starts_with(&root));
+        assert_eq!(std::fs::read(&path)?, bytes);
+        cleanup(true);
+        assert!(!path.exists());
+        Ok(())
+    }
+}

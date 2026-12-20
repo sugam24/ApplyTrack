@@ -444,15 +444,10 @@ fn undo(db: &Connection, key: &str) -> Result<()> {
     )?;
     if job {
         if let Some((old, next)) = u.status {
+            // Keep the submission date if a later stage now relies on it.
             db.execute(
-                "UPDATE jobs SET status=? WHERE id=? AND status=?",
-                params![old, target, next],
-            )?;
-        }
-        if let Some(value) = u.date {
-            db.execute(
-                "UPDATE jobs SET applied='' WHERE id=? AND applied=?",
-                params![target, value],
+                "UPDATE jobs SET status=?, applied=CASE WHEN applied=? THEN '' ELSE applied END WHERE id=? AND status=?",
+                params![old, u.date, target, next],
             )?;
         }
         db.execute(
@@ -466,11 +461,11 @@ fn undo(db: &Connection, key: &str) -> Result<()> {
             .ok_or("Missing record")?;
         if let Some((old, next)) = u.status {
             if a.status == next {
-                a.status = old
+                a.status = old;
+                if u.date.is_some() && a.body.fields.get("Submitted on") == u.date.as_ref() {
+                    a.body.fields.remove("Submitted on");
+                }
             }
-        }
-        if u.date.is_some() && a.body.fields.get("Submitted on") == u.date.as_ref() {
-            a.body.fields.remove("Submitted on");
         }
         if u.contact.is_some() {
             let marker = format!("Gmail · {}", u.marker.get(..8).ok_or("Missing marker")?);
@@ -494,7 +489,9 @@ mod tests {
     use super::*;
     use crate::gmail::Candidate;
     fn database() -> Connection {
-        let db = Connection::open_in_memory().unwrap();
+        initialize(Connection::open_in_memory().unwrap())
+    }
+    fn initialize(db: Connection) -> Connection {
         for sql in [
             include_str!("../../migrations/001.sql"),
             include_str!("../../migrations/002.sql"),
@@ -547,6 +544,48 @@ mod tests {
             target: "test".into(),
             event: event.into(),
         })
+    }
+    #[test]
+    fn undo_after_encrypted_restart_preserves_later_interview_date() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.db");
+        let open = || -> Result<Connection> {
+            let db = Connection::open(&path)?;
+            db.pragma_update(None, "key", "synthetic-test-only")?;
+            Ok(db)
+        };
+        let db = initialize(open()?);
+        db.execute("UPDATE jobs SET status='Saved', applied=''", [])?;
+        let mut s = Session::new("me@example.test".into());
+        let m = message();
+        let c = queue(&db, &mut s, &m, "Confirmation")?;
+        let key = c.key.clone();
+        let tx = db.unchecked_transaction()?;
+        apply(&tx, c)?;
+        tx.commit()?;
+        drop(db);
+        let db = open()?;
+        assert_eq!(imported(&db)?.len(), 1);
+        assert_eq!(
+            db.query_row("SELECT applied FROM jobs WHERE status='Applied'", [], |r| r
+                .get::<_, String>(0))?,
+            m.date
+        );
+        db.execute("UPDATE jobs SET status='Interview'", [])?;
+        undo(&db, &key)?;
+        drop(db);
+        let db = open()?;
+        assert!(imported(&db)?.is_empty());
+        assert_eq!(
+            db.query_row(
+                "SELECT applied FROM jobs WHERE status='Interview'",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
+            m.date
+        );
+        assert!(entries(&db, &s)?.is_empty());
+        Ok(())
     }
     #[test]
     fn ambiguity_quoted_history_and_contradiction() -> Result<()> {
