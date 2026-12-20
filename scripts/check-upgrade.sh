@@ -6,8 +6,8 @@ tests=$(realpath "${3:?Provide the compiled Rust test executable}")
 # Optional fourth argument: same-schema (for example 1.0.0-rc.1 to 1.0.0).
 mode=${4:-schema-5}
 case $mode in
-  schema-5) from=5 marker="before-v10-*.db" ;;
-  same-schema) from=10 marker="jobs.db" ;;
+  schema-5) from=5 marker="before-v11-*.db" ;;
+  same-schema) from=11 marker="jobs.db" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
 trap 'rm -rf -- "$root"' EXIT
@@ -49,13 +49,13 @@ env -i HOME="$root" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$root/run" \
     launch new restart jobs.db
     APPLYTRACK_UPGRADE_STEP=verify "$1" --ignored --exact storage::tests::packaged_upgrade | tee /dev/stderr | grep "1 passed"
     test -s "$profile/jobs.db"
-    if [[ $APPLYTRACK_UPGRADE_FROM == 10 ]]; then
-      if compgen -G "$profile/before-v10-*.db" >/dev/null; then
+    if [[ $APPLYTRACK_UPGRADE_FROM == 11 ]]; then
+      if compgen -G "$profile/before-v11-*.db" >/dev/null; then
         echo "Unexpected migration snapshot for a same-schema upgrade" >&2
         exit 1
       fi
     else
-      test -s "$profile"/before-v10-*.db
+      test -s "$profile"/before-v11-*.db
     fi
     test ! -e "$profile/jobs.db-journal"
     if grep -aiEq "Synthetic Company|TEST-42|access_token|refresh_token|client_secret|@example.test|@campus.test" "$HOME"/*.log; then

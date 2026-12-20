@@ -19,6 +19,8 @@ export type Plan = {
   rules: Record<string, number[]>;
   enabled: boolean;
   notified: string[];
+  /** The person's countries for pickers; missing until first edited. */
+  countries?: string[];
 };
 export const initial: Plan = {
   tasks: [],

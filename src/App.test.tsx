@@ -363,7 +363,9 @@ it("asks before deleting a trashed job forever and offers undo", async () => {
 
 it("records a CV drop, drops again with a new CV and keeps the earlier one", async () => {
   render(<App />);
-  nav("CV drops");
+  jobs();
+  // "Drop a CV" sits next to "Add job" and opens the drops view after saving.
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Professional records" })).getByRole("radio", { name: /^CV drops/ }));
   fireEvent.click(screen.getByRole("button", { name: "Drop a CV" }));
   let form = dialog("Drop a CV");
   fill("Company", "Example Labs", form);
@@ -390,4 +392,25 @@ it("records a CV drop, drops again with a new CV and keeps the earlier one", asy
   expect(within(again).getByText("cv-v1.pdf")).toBeTruthy();
   pick("Status for Example Labs", "In touch", again);
   expect(within(again).getByRole("button", { name: "Status for Example Labs" }).textContent).toContain("In touch");
+});
+
+it("keeps my own country list and uses it for jobs", async () => {
+  render(<App />);
+  nav("Settings");
+  const list = screen.getByRole("list", { name: "Your countries" });
+  expect(within(list).getByText("United States")).toBeTruthy();
+  expect(within(list).getByText("Germany")).toBeTruthy();
+  fill("Country to add", "canada");
+  fireEvent.click(screen.getByRole("button", { name: /Add country/ }));
+  await waitFor(() => expect(within(screen.getByRole("list", { name: "Your countries" })).getByText("Canada")).toBeTruthy());
+  jobs();
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  const form = dialog("Add job");
+  fill("Company", "Example", form);
+  fill("Role", "Engineer", form);
+  pick("Country", "Canada", form);
+  fireEvent.click(within(form).getByText("Save job"));
+  await closed("Add job");
+  const row = screen.getByText("Engineer").closest("tr")!;
+  expect(within(row).getByText("Canada")).toBeTruthy();
 });

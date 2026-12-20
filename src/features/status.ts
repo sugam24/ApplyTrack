@@ -217,6 +217,13 @@ export function universityOf(a: Academic, byId: Map<string, Academic>) {
   return undefined;
 }
 
+/** Offered in country pickers until the person edits their list in Settings. */
+export const defaultCountries = ["United States", "Germany"];
+/** The person's list first, plus a value a record already holds. */
+export const countryChoices = (mine: string[], current?: string) =>
+  current && !mine.includes(current) ? [...mine, current] : mine;
+
+/** Every country, for adding one to the list in Settings. */
 export const countries = [
   "United States",
   "Germany",

@@ -4,6 +4,7 @@ export const fields: Record<string, string> = {
   url: "Posting URL",
   website: "Company website",
   location: "Location",
+  country: "Country",
   arrangement: "Remote arrangement",
   employment: "Employment type",
   salary: "Salary range",

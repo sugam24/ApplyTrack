@@ -2,9 +2,9 @@
 import { TrashDrops } from "./Drops";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Building2, FolderOpen, Plus, Search } from "lucide-react";
+import { Building2, FolderOpen, Plus, Search, X } from "lucide-react";
 import { norm, type Job } from "./jobs";
-import { jobTag } from "./status";
+import { countries as allCountries, jobTag } from "./status";
 import { GroupBadge, LinkOut, Tag, useApp } from "../app/context";
 import { Field, Menu, Modal, Segmented, Toggle } from "../ui/controls";
 import { ArchivedAcademics, Universities } from "./Academics";
@@ -188,6 +188,7 @@ export function SettingsPage({
         <Toggle label="Larger text" checked={large} onChange={setLarge} />
         <button onClick={showIntro}>Show the getting started card</button>
       </section>
+      <CountrySettings />
       <section className="card">
         <h2>Keyboard</h2>
         <dl className="keys">
@@ -234,5 +235,83 @@ export function SettingsPage({
         ApplyTrack {version} · {mail}
       </p>
     </div>
+  );
+}
+
+/** The person's own country list, offered in every country picker. */
+function CountrySettings() {
+  const app = useApp();
+  const { countries, busy } = app;
+  const [name, setName] = useState("");
+  const [problem, report] = useState("");
+  const clean = name.trim().replace(/\s+/g, " ");
+  const known = allCountries.find((c) => c.toLowerCase() === clean.toLowerCase());
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    const value = known ?? clean;
+    if (!value) return;
+    if (countries.some((c) => c.toLowerCase() === value.toLowerCase())) {
+      report(value + " is already in your list.");
+      return;
+    }
+    if (value.length > 80) {
+      report("That name is too long.");
+      return;
+    }
+    if (await app.setCountries([...countries, value])) {
+      setName("");
+      report("");
+    }
+  }
+  return (
+    <section className="card">
+      <h2>Countries</h2>
+      <p className="muted">
+        These appear in the Country menu for jobs, programs, universities and scholarships. Removing one here does not
+        change records that already use it.
+      </p>
+      <ul className="countrylist" aria-label="Your countries">
+        {countries.map((c) => (
+          <li key={c}>
+            {c}
+            <button
+              type="button"
+              className="icon"
+              aria-label={"Remove " + c}
+              title={"Remove " + c}
+              disabled={busy}
+              onClick={() => void app.setCountries(countries.filter((x) => x !== c))}
+            >
+              <X />
+            </button>
+          </li>
+        ))}
+        {!countries.length && <li className="muted">No countries yet</li>}
+      </ul>
+      <form className="inline" onSubmit={add}>
+        <input
+          aria-label="Country to add"
+          list="all-countries"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value);
+            report("");
+          }}
+          placeholder="Type a country, e.g. Canada"
+          maxLength={80}
+        />
+        <datalist id="all-countries">
+          {allCountries
+            .filter((c) => !countries.includes(c))
+            .map((c) => (
+              <option key={c} value={c} />
+            ))}
+        </datalist>
+        <button className="primary" disabled={busy || !clean}>
+          <Plus /> Add country
+        </button>
+      </form>
+      {problem && <p role="alert" className="callout warn">{problem}</p>}
+    </section>
   );
 }

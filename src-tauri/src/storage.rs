@@ -2,6 +2,7 @@ const EVENTS: &str = include_str!("../migrations/007.sql");
 const FILES: &str = include_str!("../migrations/008.sql");
 const SERIALS: &str = include_str!("../migrations/009.sql");
 const DROPS: &str = include_str!("../migrations/010.sql");
+const COUNTRY: &str = include_str!("../migrations/011.sql");
 use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
@@ -136,7 +137,7 @@ fn save_with(
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 /// The storage format this build writes.
-const CURRENT: i64 = 10;
+const CURRENT: i64 = 11;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -171,6 +172,10 @@ pub enum Action {
     Reminders {
         rules: std::collections::BTreeMap<String, Vec<u32>>,
         enabled: bool,
+    },
+    /// The person's own list of countries for country pickers.
+    Countries {
+        list: Vec<String>,
     },
     Document {
         filename: String,
@@ -344,7 +349,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -510,6 +515,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         if version(db)? >= 10 {
             archive.execute_batch(DROPS)?;
         }
+        if version(db)? >= 11 {
+            archive.execute_batch(COUNTRY)?;
+        }
         replace(db, &mut archive)?;
     }
     verify(&connect(tmp.path(), key, true)?)?;
@@ -671,13 +679,14 @@ impl Store {
             tx.execute_batch(FILES)?;
             tx.execute_batch(SERIALS)?;
             tx.execute_batch(DROPS)?;
+            tx.execute_batch(COUNTRY)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 10 {
+        if version(&db)? < CURRENT {
             snapshot(
                 &db,
                 &dir.join(format!("before-v{}-{}.db", CURRENT, Uuid::new_v4())),
@@ -709,7 +718,10 @@ impl Store {
             if version(&tx)? == 8 {
                 tx.execute_batch(SERIALS)?;
             }
-            tx.execute_batch(DROPS)?;
+            if version(&tx)? == 9 {
+                tx.execute_batch(DROPS)?;
+            }
+            tx.execute_batch(COUNTRY)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -832,6 +844,12 @@ impl Store {
             Action::Reminders { rules, enabled } => {
                 let mut plan = organizer::plan(&tx)?;
                 plan.settings(rules, enabled);
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Countries { list } => {
+                let mut plan = organizer::plan(&tx)?;
+                plan.countries = Some(list);
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
             }
@@ -1387,7 +1405,7 @@ mod tests {
         let pre_upgrade = |profile: &Path| -> Result<Vec<PathBuf>> {
             Ok(fs::read_dir(profile)?
                 .flatten()
-                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v10-"))
+                .filter(|f| f.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
                 .map(|f| f.path())
                 .collect())
         };
@@ -1429,7 +1447,7 @@ mod tests {
                 let snapshots = fs::read_dir(&profile)?.collect::<std::io::Result<Vec<_>>>()?;
                 let mut old = snapshots
                     .iter()
-                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v10-"));
+                    .filter(|f| f.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")));
                 let backup = connect(
                     &old.next().ok_or("Missing upgrade snapshot")?.path(),
                     &key,
@@ -1542,7 +1560,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -1626,7 +1644,7 @@ mod tests {
         assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
         let older = fs::read_dir(&dir)?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
             .unwrap();
         let source = connect(&older.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 4);
@@ -1870,7 +1888,7 @@ mod tests {
         // An older copy without numbers is numbered in its original order.
         let before = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
             .ok_or("Missing upgrade snapshot")?;
         fresh.restore(&connect(&before.path(), "synthetic", true)?)?;
         assert_eq!(
@@ -1936,6 +1954,21 @@ mod tests {
         store.change(Action::DropTrash { id: list[1].id.clone(), deleted: true })?;
         store.change(Action::Purge { id: list[1].id.clone() })?;
         assert_eq!(drops::list(&store.db)?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn jobs_keep_a_country_and_the_country_list_is_checked() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut draft = sample();
+        draft.details.insert("country".into(), "Germany".into());
+        store.change(Action::Save { id: None, draft, uploads: vec![] })?;
+        assert_eq!(store.jobs()?[0].details["country"], "Germany");
+        assert!(organizer::plan(&store.db)?.countries.is_none());
+        store.change(Action::Countries { list: vec!["United States".into(), "Germany".into(), "Canada".into()] })?;
+        assert_eq!(organizer::plan(&store.db)?.countries.unwrap().len(), 3);
+        assert!(store.change(Action::Countries { list: vec!["Germany".into(), "germany".into()] }).is_err());
+        assert!(store.change(Action::Countries { list: vec![" ".into()] }).is_err());
         Ok(())
     }
     #[test]
@@ -2015,7 +2048,7 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);

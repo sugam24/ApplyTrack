@@ -154,6 +154,12 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.4.0: CV drops inside Applications, countries
+
+- The user asked for CV drops to live in Applications next to Add job rather than in the sidebar, for a Country menu on applications, and for a Settings button to add countries.
+- Professional applications now switch between Jobs and CV drops; "Drop a CV" sits beside "Add job". Jobs have a Country (storage format 11) shown under the company and filterable; programs gain their own Country (falling back to the university's); every country menu uses the list in Settings › Countries.
+- Native checks: cargo test (44 passed), upgrade of a format 10 profile through the UI bridge with a before-v11 snapshot, pages rendered in WebKitGTK at 1846×1006. Browser checks: vitest 42/42, `npm run build`.
+
 ## 1.3.0: CV drops
 
 - The user asked for a "Drop my CV" record in Professional: companies with no opening where they leave a CV, seeing later which CV they sent, and dropping an updated one.

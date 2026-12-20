@@ -19,6 +19,10 @@ pub struct Plan {
     rules: BTreeMap<String, Vec<u32>>,
     enabled: bool,
     notified: BTreeSet<String>,
+    /// Countries offered in country pickers. None until the person edits the
+    /// list, which then starts from United States and Germany.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub countries: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +80,17 @@ impl Plan {
             }
             if mark != "done" {
                 chrono::DateTime::parse_from_rfc3339(mark)?;
+            }
+        }
+        if let Some(list) = &self.countries {
+            let mut seen = BTreeSet::new();
+            if list.len() > 200
+                || list.iter().any(|c| {
+                    let t = c.trim();
+                    t.is_empty() || t != c || t.len() > 80 || !seen.insert(t.to_lowercase())
+                })
+            {
+                return Err("Invalid country list".into());
             }
         }
         if self

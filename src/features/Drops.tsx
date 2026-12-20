@@ -30,6 +30,7 @@ import {
   webAddress,
 } from "../app/context";
 import {
+  Segmented,
   Chips,
   DateField,
   Field,
@@ -154,6 +155,7 @@ export default function DropsPage() {
   return (
     <>
       <div className="toolbar">
+        <ProTabs />
         <div className="searchbox">
           <Search />
           <input
@@ -361,6 +363,22 @@ function DropCard({ thread }: { thread: DropThread }) {
         </details>
       )}
     </article>
+  );
+}
+
+/** Switches the Professional applications page between jobs and CV drops. */
+export function ProTabs() {
+  const { proView, setProView, jobs, drops } = useApp();
+  return (
+    <Segmented<"jobs" | "drops">
+      label="Professional records"
+      value={proView}
+      onChange={setProView}
+      options={[
+        { value: "jobs", label: "Jobs", count: jobs.filter((j) => !j.deleted).length },
+        { value: "drops", label: "CV drops", count: drops.filter((d) => !d.deleted).length },
+      ]}
+    />
   );
 }
 

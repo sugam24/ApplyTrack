@@ -19,7 +19,7 @@ import {
   QUIET_DAYS,
   academicQuiet,
   academicTag,
-  countries,
+  countryChoices,
   countryOf,
   deadlineOf,
   degreeOf,
@@ -116,7 +116,7 @@ const longField = (key: string) =>
 /** Form sections per record type. Fields not listed land in "More". */
 const layout: Record<Kind, [string, string[]][]> = {
   PhD: [
-    ["Program", ["Degree", "Department", "Intake"]],
+    ["Program", ["Degree", "Country", "Department", "Intake"]],
     ["Links", ["Program URL", "Portal URL", "Application reference"]],
     ["Dates", ["Opening date", "Priority deadline", "Funding deadline", "Submission deadline", "Submitted on"]],
     ["Costs and tests", ["Fee", "Fee waiver", "Tests", "Funding details"]],
@@ -970,12 +970,11 @@ export function AcademicEditor({
       );
     if (k === "Country")
       return (
-        <Field key={k} label="Country">
+        <Field key={k} label="Country" hint={kind === "PhD" ? "Leave empty to use the university's" : "Add more countries in Settings"}>
           <Select
-            searchable
             value={v}
             placeholder="Choose a country"
-            options={[{ value: "", label: "Not set" }, ...opts(withCurrent(countries, v))]}
+            options={[{ value: "", label: "Not set" }, ...opts(countryChoices(app.countries, v))]}
             onChange={(x) => setField(k, x)}
           />
         </Field>
@@ -1123,10 +1122,9 @@ export function AcademicEditor({
                 </Field>
                 <Field label="Its country">
                   <Select
-                    searchable
                     value={newUni.country}
                     placeholder="Choose a country"
-                    options={opts(countries)}
+                    options={opts(countryChoices(app.countries, newUni.country))}
                     onChange={(country) => setNewUni({ ...newUni, country })}
                   />
                 </Field>

@@ -3129,3 +3129,37 @@ button.link.cvlink svg {
   display: grid;
   margin-top: 16px;
 }
+.countrylist {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 12px 0 14px;
+}
+.countrylist li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--sunk);
+}
+.countrylist li.muted {
+  padding: 4px 12px;
+}
+.countrylist button.icon {
+  padding: 2px;
+  border: 0;
+  background: none;
+  min-height: 0;
+}
+.countrylist button.icon svg {
+  width: 14px;
+  height: 14px;
+}
+.settings form.inline input {
+  flex: 1;
+  max-width: 340px;
+}

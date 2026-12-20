@@ -7,7 +7,6 @@ import {
   ChartColumn,
   ClipboardList,
   FileSpreadsheet,
-  FileUp,
   Files,
   LayoutDashboard,
   Mail,
@@ -37,7 +36,7 @@ import Dashboard from "./features/Dashboard";
 import JobsPage, { JobForm, JobPanel } from "./features/Jobs";
 import { Organizations, SettingsPage, TrashPage } from "./features/Pages";
 import DropsPage, { DropForm, dropTag, type CvDrop, type DropUpload } from "./features/Drops";
-import { academicTag, groupOf, jobTag, type Track, type TrackView } from "./features/status";
+import { academicTag, defaultCountries, groupOf, jobTag, type Track, type TrackView } from "./features/status";
 import {
   AppContext,
   PageHeader,
@@ -52,7 +51,6 @@ import { Modal, todayIso } from "./ui/controls";
 const icons: Record<Page, typeof LayoutDashboard> = {
   Dashboard: LayoutDashboard,
   Applications: ClipboardList,
-  "CV drops": FileUp,
   Calendar: CalendarDays,
   Documents: Files,
   Insights: ChartColumn,
@@ -66,7 +64,7 @@ const icons: Record<Page, typeof LayoutDashboard> = {
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
-  ["Track", ["Dashboard", "Applications", "CV drops", "Calendar", "Documents"]],
+  ["Track", ["Dashboard", "Applications", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
   ["Setup", ["Gmail", "Privacy", "Settings"]],
@@ -363,6 +361,18 @@ export default function App() {
   }, [records]);
 
   /* ---------- CV drops ---------- */
+  const [proView, setProViewState] = useState<"jobs" | "drops">(() =>
+    localStorage.getItem("proView") === "drops" ? "drops" : "jobs",
+  );
+  function setProView(v: "jobs" | "drops") {
+    setProViewState(v);
+    localStorage.setItem("proView", v);
+  }
+  async function setCountries(list: string[]) {
+    if (native) return run({ kind: "Countries", list });
+    setPlan((p) => ({ ...p, countries: list }));
+    return true;
+  }
   const [dropForm, setDropForm] = useState<{ drop?: CvDrop; from?: CvDrop } | null>(null);
   async function saveDrop(drop: CvDrop, uploads: DropUpload[]) {
     if (native) return run({ kind: "Drop", drop, uploads });
@@ -545,6 +555,10 @@ export default function App() {
     setJobStatus,
     trashJob,
     editDrop: (what) => setDropForm(what),
+    proView,
+    setProView,
+    countries: plan.countries ?? defaultCountries,
+    setCountries,
     setDropStatus,
     trashDrop,
     purge: (id, label) => confirmPurge({ id, label }),
@@ -572,9 +586,13 @@ export default function App() {
     Dashboard: { switcher: "both" },
     Applications: {
       switcher: "pair",
-      sub: ctx.pair === "academic" ? "PhD and Master's programs, scholarships and professors" : "Jobs and internships",
+      sub:
+        ctx.pair === "academic"
+          ? "PhD and Master's programs, scholarships and professors"
+          : proView === "drops"
+            ? "CVs left with companies that have no opening right now, and the CV you sent each time"
+            : "Jobs and internships",
     },
-    "CV drops": { sub: "For companies with no opening right now. Keep the CV you sent each time, and drop a newer one later." },
     Calendar: { switcher: "both", sub: "Deadlines, interviews, follow-ups and your own tasks" },
     Documents: { switcher: "both", sub: "Every file, and where you used it" },
     Insights: { switcher: "both", sub: "How your applications are going" },
@@ -678,8 +696,13 @@ export default function App() {
                 />
               )}
               {page === "Applications" &&
-                (ctx.pair === "professional" ? <JobsPage preset={preset} /> : <AcademicsPage preset={preset} />)}
-              {page === "CV drops" && <DropsPage />}
+                (ctx.pair === "academic" ? (
+                  <AcademicsPage preset={preset} />
+                ) : proView === "drops" ? (
+                  <DropsPage />
+                ) : (
+                  <JobsPage preset={preset} />
+                ))}
               {page === "Calendar" && (
                 <Planner
                   initialFilter={preset.calendar ?? ""}

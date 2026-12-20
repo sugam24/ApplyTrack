@@ -21,7 +21,6 @@ import { Segmented, Select, type Option } from "../ui/controls";
 export type Page =
   | "Dashboard"
   | "Applications"
-  | "CV drops"
   | "Calendar"
   | "Documents"
   | "Insights"
@@ -75,6 +74,12 @@ export type Ctx = {
   editDrop: (what: { drop?: CvDrop; from?: CvDrop }) => void;
   setDropStatus: (drop: CvDrop, status: string) => void;
   trashDrop: (drop: CvDrop, deleted: boolean) => void;
+  /** Jobs or CV drops, on the Professional applications page. */
+  proView: "jobs" | "drops";
+  setProView: (v: "jobs" | "drops") => void;
+  /** The person's own country list, used by every country picker. */
+  countries: string[];
+  setCountries: (list: string[]) => Promise<boolean>;
   /** Asks, then deletes a trashed job or archived record for good, with a few seconds to undo. */
   purge: (id: string, label: string) => void;
   bulkStatus: (ids: string[], status: string) => Promise<boolean | void>;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BriefcaseBusiness,
   CalendarPlus,
+  FileUp,
   Globe,
   Inbox,
   Pencil,
@@ -23,6 +24,7 @@ import {
 import Attach, { choiceValue, describe, parseChoice, type Choice } from "./Attach";
 import { encode, type Doc } from "./Vault";
 import {
+  countryChoices,
   QUIET_DAYS,
   groupOf,
   groupHints,
@@ -55,6 +57,7 @@ import {
   todayIso,
 } from "../ui/controls";
 import { blank } from "./Planner";
+import { ProTabs } from "./Drops";
 
 type Sort = { key: string; up: boolean };
 const sorters: Record<string, (a: Job, b: Job) => number> = {
@@ -81,6 +84,8 @@ export default function JobsPage({ preset }: { preset: Preset }) {
   const active = jobs.filter((j) => !j.deleted);
   const [query, search] = useState(preset.query ?? "");
   const [group, setGroup] = useState(preset.group ?? "");
+  const [country, setCountry] = useState(preset.country ?? "");
+  const usedCountries = [...new Set(active.map((j) => j.details.country).filter(Boolean))].sort();
   const [sort, setSort] = useState<Sort>(() => {
     try {
       return JSON.parse(localStorage.getItem("jobSort") || "") as Sort;
@@ -93,10 +98,11 @@ export default function JobsPage({ preset }: { preset: Preset }) {
   useEffect(() => {
     pick([]);
     show(100);
-  }, [query, group]);
+  }, [query, group, country]);
   const sites = companySites(active);
   const needle = query.trim().toLowerCase();
   const searched = active.filter((j) =>
+    (!country || j.details.country === country) &&
     [jobTag(j), j.company, j.title, ...Object.values(j.details)]
       .join(" ")
       .toLowerCase()
@@ -132,6 +138,7 @@ export default function JobsPage({ preset }: { preset: Preset }) {
   return (
     <>
       <div className="toolbar">
+        <ProTabs />
         <div className="searchbox">
           <Search />
           <input
@@ -146,29 +153,46 @@ export default function JobsPage({ preset }: { preset: Preset }) {
         <button id="add-record" className="primary" disabled={busy} onClick={() => app.editJob()}>
           <Plus /> Add job
         </button>
+        <button disabled={busy} onClick={() => app.editDrop({})}>
+          <FileUp /> Drop a CV
+        </button>
       </div>
-      <Chips
-        label="Filter by status"
-        value={group}
-        onChange={setGroup}
-        options={[
-          { value: "", label: "All", count: count("") },
-          ...groups.map((g) => ({
-            value: g,
-            label: g,
-            count: count(g),
-            color: groupColor[g],
-            hint: groupHints[g],
-          })),
-          {
-            value: "quiet",
-            label: `Waiting ${QUIET_DAYS}+ days`,
-            count: count("quiet"),
-            color: "var(--g-noreply)",
-            hint: "Sent, still in progress, and nothing has changed for a month",
-          },
-        ]}
-      />
+      <div className="filterrow">
+        <Chips
+          label="Filter by status"
+          value={group}
+          onChange={setGroup}
+          options={[
+            { value: "", label: "All", count: count("") },
+            ...groups.map((g) => ({
+              value: g,
+              label: g,
+              count: count(g),
+              color: groupColor[g],
+              hint: groupHints[g],
+            })),
+            {
+              value: "quiet",
+              label: `Waiting ${QUIET_DAYS}+ days`,
+              count: count("quiet"),
+              color: "var(--g-noreply)",
+              hint: "Sent, still in progress, and nothing has changed for a month",
+            },
+          ]}
+        />
+        <div className="selects">
+          <Select
+            compact
+            label="Country"
+            value={country}
+            onChange={setCountry}
+            options={[
+              { value: "", label: "All countries" },
+              ...opts(countryChoices(usedCountries, country)),
+            ]}
+          />
+        </div>
+      </div>
       {selected.length > 0 && (
         <div className="bulkbar" role="region" aria-label="Selected jobs">
           <b>{selected.length} selected</b>
@@ -255,7 +279,9 @@ export default function JobsPage({ preset }: { preset: Preset }) {
                         <b>{j.company}</b>
                         {site && <LinkOut url={site}><Globe /></LinkOut>}
                       </div>
-                      {j.details.location && <small>{j.details.location}</small>}
+                      {(j.details.location || j.details.country) && (
+                        <small>{[j.details.location, j.details.country].filter((x, i, all) => x && all.indexOf(x) === i).join(", ")}</small>
+                      )}
                     </td>
                     <td>
                       <div className="cellmain">{j.title}</div>
@@ -346,6 +372,7 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
     [
       ["Applied", job.date ? niceDate(job.date) : ""],
       ["Location", d.location],
+      ["Country", d.country],
       ["Work style", d.arrangement],
       ["Employment", d.employment],
       ["Salary", [d.salary, d.currency].filter(Boolean).join(" ")],
@@ -559,6 +586,7 @@ export function JobForm({
   const app = useApp();
   const { busy, native, docs, jobs } = app;
   const [status, setStatus] = useState(job?.status ?? "Applied");
+  const [country, setCountry] = useState(job?.details.country ?? "");
   const [sel, setSel] = useState<Record<string, string>>({});
   const [warning, warn] = useState("");
   const [problem, report] = useState("");
@@ -570,6 +598,7 @@ export function JobForm({
   useEffect(() => {
     if (!open) return;
     setStatus(job?.status ?? "Applied");
+    setCountry(job?.details.country ?? "");
     setSel(Object.fromEntries(Object.keys(choices).map((k) => [k, job?.details[k] ?? ""])));
     files.current = { cv: parseChoice(job?.details.cv), cover: parseChoice(job?.details.cover) };
     warn("");
@@ -595,7 +624,7 @@ export function JobForm({
     };
     for (const k of Object.keys(fields)) {
       if (k === "cv" || k === "cover") continue;
-      let v = k in choices ? sel[k] ?? "" : field(k);
+      let v = k === "country" ? country : k in choices ? sel[k] ?? "" : field(k);
       if (k === "url" || k === "website") v = webAddress(v);
       if (v) draft.details[k] = v;
     }
@@ -621,6 +650,7 @@ export function JobForm({
     if (another) {
       files.current = {};
       setStatus("Applied");
+      setCountry("");
       setSel({});
       warn("");
       suggest("");
@@ -698,7 +728,15 @@ export function JobForm({
               </Field>
             )}
             <Field label="Location">
-              <input name="location" defaultValue={job?.details.location} placeholder="City, country or Remote" />
+              <input name="location" defaultValue={job?.details.location} placeholder="City, or Remote" />
+            </Field>
+            <Field label="Country" hint="Add more countries in Settings">
+              <Select
+                value={country}
+                placeholder="Choose a country"
+                options={[{ value: "", label: "Not set" }, ...opts(countryChoices(app.countries, country))]}
+                onChange={setCountry}
+              />
             </Field>
             <Field label="Work style">
               <Select

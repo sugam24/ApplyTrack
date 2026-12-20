@@ -73,6 +73,7 @@
     ],
     "fields": [
       "Degree",
+      "Country",
       "Department",
       "Intake",
       "Program URL",

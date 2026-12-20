@@ -55,3 +55,7 @@ Migration 009 adds `serials(target, kind, n)`: a permanent number for every job 
 ## Storage format 10: CV drops (1.3.0)
 
 Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, interest, contact, notes, deleted)` for CVs left with companies that have no current opening. Dropping again adds a new row, so each earlier drop and the CV sent with it stay in the history. `cv` is empty or `doc:<digest>` pointing at a stored document, which is linked to the drop in `document_links`. Status is one of Dropped, Acknowledged, In touch, Interview, Offer, Not now or No response. `serials` is rebuilt to accept a third kind, `D`, with its numbers copied unchanged, and a new insert trigger numbers drops D1, D2…. Backups and restores copy `cv_drops` when both copies are format 10. Only a drop in the trash can be deleted for good (`Purge`). The upgrade keeps a verified `Backups/before-v10-<uuid>.db` snapshot first.
+
+## Storage format 11: job country (1.4.0)
+
+Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
