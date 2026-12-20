@@ -14,7 +14,7 @@ use std::{
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
     pub tasks: Vec<Task>,
-    marks: BTreeMap<String, String>,
+    pub marks: BTreeMap<String, String>,
     rules: BTreeMap<String, Vec<u32>>,
     enabled: bool,
     notified: BTreeSet<String>,
@@ -22,12 +22,12 @@ pub struct Plan {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
-    id: String,
-    title: String,
-    due: String,
-    zone: String,
-    kind: String,
-    target: String,
+    pub id: String,
+    pub title: String,
+    pub due: String,
+    pub zone: String,
+    pub kind: String,
+    pub target: String,
 }
 
 impl Plan {

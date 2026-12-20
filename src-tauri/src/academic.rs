@@ -41,9 +41,9 @@ pub struct Item {
 }
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Contact {
-    date: String,
-    direction: String,
-    notes: String,
+    pub date: String,
+    pub direction: String,
+    pub notes: String,
 }
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Recommender {

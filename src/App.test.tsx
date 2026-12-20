@@ -241,3 +241,16 @@ it("drills into a dashboard count, completes a task and navigates calendar views
   fireEvent.click(screen.getByText("Month"));
   expect(screen.getByText("Sun")).toBeTruthy();
 });
+it("navigates to analytics and exposes a keyboard focus target and text preference", () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Analytics" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Analytics" }),
+  );
+  expect(screen.getAllByText("No records in this cohort.")).toHaveLength(4);
+  fireEvent.click(screen.getByText("Settings"));
+  fireEvent.click(screen.getByLabelText("Larger text"));
+  expect(document.querySelector(".shell")?.getAttribute("data-large")).toBe(
+    "true",
+  );
+});

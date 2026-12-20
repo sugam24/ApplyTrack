@@ -1,6 +1,6 @@
 # ApplyTrack
 
-Offline-first Linux application tracker under development. Desktop version 0.6.0 saves jobs, academics, tasks, documents and privacy rules locally in SQLCipher. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
+Offline-first Linux application tracker under development. Desktop version 0.9.0 saves jobs, academics, tasks, documents and privacy rules locally in SQLCipher. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
 
 ## Launch the desktop app
 
@@ -9,7 +9,7 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_0.9.0_amd64.deb
 ```
 
 ## Protect and recover your records
@@ -54,7 +54,7 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.9.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React runs ten synthetic privacy checks and sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.
@@ -67,7 +67,7 @@ Use **Add job** or Ctrl+N to record a job. **More job details** includes deadlin
 
 **CSV** accepts UTF-8 files up to 5 MB and 10,000 rows. Review the column mapping and preview. Imports skip invalid rows and default to excluding duplicates. Importing appends records. Export includes active jobs and their details in plaintext. Values that resemble spreadsheet formulas gain a leading apostrophe. For complete recovery use an encrypted backup instead.
 
-Before upgrading, export a portable backup from the current version. Version 0.6.0 creates an encrypted local snapshot before upgrading existing profiles. Older app versions cannot read the upgraded database.
+Before upgrading, export a portable backup from the current version. Version 0.9.0 creates an encrypted local snapshot before upgrading existing profiles. Older app versions cannot read the upgraded database.
 
 ## Academics in 0.4.0
 
@@ -91,10 +91,41 @@ Export a portable backup before upgrading. Restoring a backup from before 0.5.0 
 
 ## Offline email privacy simulator in 0.6.0
 
-Use **Privacy** in the desktop app. Gmail is disconnected. The simulator passes synthetic metadata to Rust. Its transport counts single-message body requests without requesting any content. No credentials or mailbox data are needed.
+Use **Privacy** in the desktop app. The simulator works without connecting Gmail. It passes synthetic metadata to Rust. Its transport counts single-message body requests without requesting any content. No credentials or mailbox data are needed.
 
 1. Run **Bank domain** with the initial sample rules. It should show Blocked and zero mock body requests, even in an approved conversation.
 2. Run **Unknown sender** in Balanced mode. Select **Read once**, then run it again. The message returns to Review. Allowing or blocking a sender edits the draft. Select **Save rules** to persist it.
 3. Try Strict, Balanced and Automatic modes, set a history range, and test exclusions before saving. Use one rule per line. Enable subdomains for child hosts. Examples use synthetic addresses and conversation IDs. They do not constitute a complete list of protected institutions.
 
-Rules apply to plain parsed addresses, visible recipients and available Bcc, labels, subjects and conversation IDs. Unknown address syntax and incomplete metadata block the mock request. The built-in English subject and recruiting-platform lists are heuristics. No real message parser, sender authentication, Gmail authorization or live fetch is included. The desktop simulator is unavailable in the temporary browser preview.
+Rules apply to plain parsed addresses, visible recipients and available Bcc, labels, subjects and conversation IDs. Unknown address syntax and incomplete metadata block the mock request. The built-in English subject and recruiting-platform lists are heuristics. The simulator does not authenticate senders or contact Gmail. The desktop simulator is unavailable in the temporary browser preview.
+
+## Gmail test account in 0.7.0
+
+This is a development integration. Live Google sign-in and sync have not been verified. Use a dedicated test mailbox containing only synthetic messages. Do not connect your primary mailbox yet.
+
+1. In a separate [Google Cloud project](https://console.cloud.google.com/), enable Gmail API. Configure Google Auth Platform for Testing and register the test address under Audience. Create an OAuth client of type Desktop app and download its JSON outside this repository.
+2. Open **Privacy**. Replace the example rules with the test contacts, protected addresses and labels. Use a short history range. Run the offline examples and save the rules.
+3. Open **Gmail**, review the scope warning, acknowledge it and choose **Connect test account**. Select the downloaded JSON in the native picker and enter the primary address of the test account. Complete Google authorization in the system browser. Do not paste credentials into chat.
+4. Select **Sync now**. Review metadata counts. Eligible and Needs review count pending unique items in the current window. Excluded counts messages skipped during the last run. Manual is the default. You can also select startup or every 15 minutes while open.
+5. To test offline recovery, interrupt connectivity during a sync and retry after reconnecting. Verify the last successful checkpoint remains unchanged on failure. Compare counts after a restart and after repeating sync. Save changed rules to clear existing decisions and rescan.
+6. **Disconnect locally** clears the local session and keyring entry. **Revoke and disconnect** requests revocation from Google first. If Google refuses or the keyring is unavailable, review [Google Account connections](https://myaccount.google.com/connections). Restoring an archive disconnects locally. Reconnect explicitly afterward.
+
+The [Gmail read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes) is restricted and permits broader access than the metadata requests made here. Local policy cannot limit a stolen token. External projects in Testing generally receive [refresh tokens that expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration) for this scope. Reconnect if required.
+
+The app follows the [desktop authorization flow](https://developers.google.com/identity/protocols/oauth2/native-app) and [Gmail synchronization guidance](https://developers.google.com/workspace/gmail/api/guides/sync). It uses selected subject keywords, approved contacts and labels for candidate discovery. This can miss mail. Scheduled sync reads metadata only. The app cannot send mail. The encrypted session is excluded from backups. Imported facts and deduplication fingerprints are backed up. Browser preview has no Gmail connection.
+
+## Reviewing messages in 0.9.0
+
+Use a synthetic mailbox only. In **Gmail**, select **Sync now**. A full scan can reuse completed batches after interruption when the local day and Gmail history watermark still match. A changed watermark starts a fresh scan. Select a history range under **Privacy**. Saving a policy clears the pending preview and proposals. Imported facts stay in your workspace.
+
+1. Use **Inspect sender** to see the From address. This is a header, not proof of identity. **Open in Gmail** opens the default browser account. Check that it is the test account. Ignore unwanted items. Allowing or blocking a sender or domain changes your privacy rules and requires a new sync.
+2. For an unfamiliar applicant portal, use **Read once** after inspection. For eligible mail, select individual rows or the displayed group and choose **Analyze selected**. Stop the batch at any time. Completed proposals are saved individually. Select the remaining eligible rows to continue.
+3. Analyzing a message requests its full MIME structure. Inline content may arrive. The Rust parser uses the subject and supported UTF-8 plain text, ignores named files, HTML and external attachments, and discards content. Short English phrase lists can miss messages and misclassify replies. Subject-only results are flagged. Leave automatic application off during initial testing.
+4. Check the suggested event and link. For an unknown confirmation, add a job or academic record first, then return and link it. Approve to record the event. Interviews, assessments and document requests create a review task due today. Schedule actual appointments separately. Offers, funding and admission events leave the decision to you.
+5. In **Imported events**, select **Undo**. This keeps an audit trail, preserves changed values and prevents another automatic import of the same message. Check the linked record and Calendar. Undo remains available after disconnect.
+
+## Working with records
+
+In **Jobs**, expand **Table options & bulk changes** to choose sorting, save a status filter, show one optional column or change selected job stages. History includes linked tasks and documents. Ctrl+K from Overview opens job search with matching academics, tasks and document names. In Academics the shortcut searches the current tab. Settings can restore the getting started guide or enlarge text.
+
+**Analytics** groups active records by applied or submitted date. Set both endpoints for an inclusive cohort. Undated records, archived entries and trash are excluded. The response metric uses imported substantive events. Manually changing a job stage cannot supply a dated email reply. Professor responses use logged replies following outreach. Funding summarizes the funding flag for contacted professors.

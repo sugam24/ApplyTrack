@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  ChartColumn,
+  Mail,
   ShieldCheck,
   CalendarDays,
   Files,
@@ -33,10 +35,13 @@ import Planner, { Summary } from "./features/Planner";
 import Vault, { type Doc } from "./features/Vault";
 import { initial, schedule, dueIds, type Plan } from "./features/schedule";
 import Privacy, { checkPrivacyBridge } from "./features/Privacy";
+import Gmail, { useGmail } from "./features/Gmail";
+import Analytics from "./features/Analytics";
 import Csv from "./features/Csv";
 const pages = {
   Overview: LayoutDashboard,
   Jobs: BriefcaseBusiness,
+  Analytics: ChartColumn,
   Companies: Building2,
   Academics: GraduationCap,
   Calendar: CalendarDays,
@@ -44,6 +49,7 @@ const pages = {
   CSV: FileSpreadsheet,
   Trash: Trash2,
   Privacy: ShieldCheck,
+  Gmail: Mail,
   Settings,
 };
 type Page = keyof typeof pages;
@@ -58,7 +64,44 @@ function today() {
 
 export default function App() {
   const [page, setPage] = useState<Page>("Overview");
-  const [small, collapse] = useState(false);
+  const [small, collapse] = useState(
+    localStorage.getItem("sidebar") === "compact",
+  );
+  const [intro, welcome] = useState(localStorage.getItem("intro") !== "hidden");
+  const [large, enlarge] = useState(localStorage.getItem("large") === "yes");
+  const [focusRecord, focusAcademic] = useState<Academic>();
+  const [order, sort] = useState(localStorage.getItem("order") || "Newest");
+  const [column, extra] = useState(localStorage.getItem("column") || "");
+  const [preset, remember] = useState(localStorage.getItem("stage") || "");
+  const [selected, pick] = useState<string[]>([]);
+  const [bulk, changeBulk] = useState("Applied");
+  function showIntro(on: boolean) {
+    welcome(on);
+    localStorage.setItem("intro", on ? "show" : "hidden");
+  }
+  async function applyBulk() {
+    const ids = matches.filter((j) => selected.includes(j.id)).map((j) => j.id);
+    if (!ids.length) return;
+    if (native) {
+      if (!(await run({ kind: "Bulk", ids, status: bulk, date: today() })))
+        return false;
+    } else {
+      const set = new Set(ids);
+      setRecords(
+        records.map((j) =>
+          set.has(j.id)
+            ? {
+                ...j,
+                status: bulk,
+                date: j.date || (bulk === "Applied" ? today() : ""),
+                history: [bulk, ...j.history],
+              }
+            : j,
+        ),
+      );
+    }
+    pick([]);
+  }
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "System");
   const [runtime, setRuntime] = useState("Browser preview");
   const native = isTauri();
@@ -111,6 +154,7 @@ export default function App() {
     return true;
   }
   const [ready, setReady] = useState(!native);
+  const mail = useGmail(native && ready);
   const [busy, setBusy] = useState(false);
   const [notice, message] = useState("");
   const jobs = records.filter((j) => j.deleted === (page === "Trash"));
@@ -134,6 +178,8 @@ export default function App() {
       setDocs(data.documents);
       setAcademics(data.academics);
       setReady(true);
+      if (["Import", "LocalRestore"].includes(action.kind))
+        void mail.run("Status");
       if (action.kind === "Export")
         message("Encrypted backup verified and saved.");
       if (["Import", "LocalRestore"].includes(action.kind))
@@ -336,6 +382,7 @@ export default function App() {
   ]);
 
   function navigate(next: Page, status = "") {
+    focusAcademic(undefined);
     setPage(next);
     setAgenda("");
     choose("");
@@ -343,7 +390,13 @@ export default function App() {
     filter(status);
   }
   const [limit, show] = useState(50);
-  useEffect(() => show(50), [page, company, query, stage]);
+  useEffect(() => {
+    show(50);
+    pick([]);
+  }, [page, company, query, stage, order]);
+  useEffect(() => {
+    document.getElementById("page-heading")?.focus();
+  }, [page]);
   const matches = jobs.filter(
     (job) =>
       (!company || norm(job.company) === company) &&
@@ -353,8 +406,18 @@ export default function App() {
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  if (order === "Company")
+    matches.sort((a, b) => a.company.localeCompare(b.company));
+  if (order === "Applied") matches.sort((a, b) => b.date.localeCompare(a.date));
+  if (order === "Role") matches.sort((a, b) => a.title.localeCompare(b.title));
+  if (order === "Status")
+    matches.sort((a, b) => stages.indexOf(a.status) - stages.indexOf(b.status));
+  const needle = norm(query);
   return (
-    <div className="shell" data-theme={theme}>
+    <div className="shell" data-theme={theme} data-large={large}>
+      <a className="skip" href="#page-heading">
+        Skip to content
+      </a>
       <aside className={small ? "compact" : ""}>
         <strong>
           <Check className="logo" />
@@ -378,7 +441,10 @@ export default function App() {
         <button
           title="Toggle sidebar"
           aria-label="Toggle sidebar"
-          onClick={() => collapse(!small)}
+          onClick={() => {
+            localStorage.setItem("sidebar", small ? "wide" : "compact");
+            collapse(!small);
+          }}
         >
           <PanelLeft />
           {!small && "Collapse"}
@@ -386,8 +452,10 @@ export default function App() {
       </aside>
       <main>
         <header>
-          <h1>{page}</h1>
-          {!["Academics", "Calendar", "Documents", "Privacy"].includes(
+          <h1 id="page-heading" tabIndex={-1}>
+            {page}
+          </h1>
+          {!["Academics", "Calendar", "Documents", "Privacy", "Gmail"].includes(
             page,
           ) && (
             <button
@@ -412,9 +480,30 @@ export default function App() {
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
         )}
-        {!ready ? null : page === "Privacy" ? (
+        {!ready ? null : page === "Analytics" ? (
+          <Analytics
+            jobs={jobs}
+            academics={academics}
+            facts={mail.state?.imported ?? []}
+          />
+        ) : page === "Gmail" ? (
           native ? (
-            <Privacy />
+            <Gmail
+              targets={targets}
+              commit={(decision) => run({ kind: "Mail", decision })}
+              reload={() => run({ kind: "Load" })}
+              add={() => openJob()}
+              mail={mail}
+              privacy={() => navigate("Privacy")}
+            />
+          ) : (
+            <section className="pad">
+              Gmail is available only in the desktop app.
+            </section>
+          )
+        ) : page === "Privacy" ? (
+          native ? (
+            <Privacy onSaved={() => void mail.run("Status")} />
           ) : (
             <section className="pad">
               Open the desktop app to configure privacy rules and run the
@@ -441,6 +530,7 @@ export default function App() {
           )
         ) : page === "Academics" ? (
           <Academics
+            focusRecord={focusRecord}
             entries={academics}
             save={saveAcademic}
             busy={busy}
@@ -511,7 +601,35 @@ export default function App() {
                 ))}
               </select>
             </label>
-            <p>{runtime} · Gmail disconnected</p>
+            <p>
+              {runtime} · {mail.label}
+            </p>
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={large}
+                onChange={(e) => {
+                  enlarge(e.target.checked);
+                  localStorage.setItem(
+                    "large",
+                    e.target.checked ? "yes" : "no",
+                  );
+                }}
+              />
+              Larger text
+            </label>
+            <button
+              onClick={() => {
+                showIntro(true);
+                navigate("Overview");
+              }}
+            >
+              Show getting started
+            </button>
+            <p>
+              Ctrl+K searches records. Ctrl+N adds a record. Ctrl+Enter saves a
+              form. Escape closes a dialog.
+            </p>
             {native && (
               <>
                 <h2>Backups and recovery</h2>
@@ -529,8 +647,9 @@ export default function App() {
                   Export encrypted backup
                 </button>
                 <p>
-                  Restoring replaces all records after confirmation. Local
-                  snapshots need this profile’s original key.
+                  Restoring replaces all records and disconnects Gmail locally
+                  after confirmation. Local snapshots need this profile’s
+                  original key.
                 </p>
                 <button disabled={busy} onClick={() => run({ kind: "Import" })}>
                   Restore portable backup
@@ -546,6 +665,33 @@ export default function App() {
           </section>
         ) : (
           <>
+            {page === "Overview" && intro && (
+              <section className="pad guide">
+                <header>
+                  <h2>Getting started</h2>
+                  <button onClick={() => showIntro(false)}>Dismiss</button>
+                </header>
+                <p>
+                  {native
+                    ? "Start with a fictional record. Set up recovery before entering real information. Gmail is optional."
+                    : "This preview is temporary. Use sample records and launch the desktop app for encrypted storage."}
+                </p>
+                <div className="inline">
+                  <button onClick={() => openJob()}>1 · Track a role</button>
+                  <button onClick={() => navigate("Calendar")}>
+                    2 · Set a follow-up
+                  </button>
+                  <button onClick={() => navigate("Settings")}>
+                    3 · Review recovery
+                  </button>
+                  {native && (
+                    <button onClick={() => navigate("Privacy")}>
+                      4 · Check exclusions
+                    </button>
+                  )}
+                </div>
+              </section>
+            )}
             {page === "Overview" && (
               <Summary
                 events={events}
@@ -558,7 +704,7 @@ export default function App() {
             {page === "Overview" && (
               <>
                 <p>
-                  Gmail disconnected ·{" "}
+                  {mail.label} ·{" "}
                   {native
                     ? verified
                       ? "Last verified backup · " + verified + " UTC"
@@ -678,21 +824,177 @@ export default function App() {
                   ))}
                 </select>
               </div>
+              {page === "Jobs" && (
+                <>
+                  {needle && (
+                    <div className="related">
+                      {academics
+                        .filter(
+                          (a) =>
+                            !a.archived &&
+                            norm(
+                              [a.name, ...Object.values(a.body.fields)].join(
+                                " ",
+                              ),
+                            ).includes(needle),
+                        )
+                        .slice(0, 10)
+                        .map((a) => (
+                          <button
+                            key={a.id}
+                            onClick={() => {
+                              navigate("Academics");
+                              focusAcademic(a);
+                            }}
+                          >
+                            {a.kind} · {a.name}
+                          </button>
+                        ))}
+                      {plan.tasks
+                        .filter((t) => norm(t.title).includes(needle))
+                        .slice(0, 10)
+                        .map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => navigate("Calendar")}
+                          >
+                            Calendar · {t.title} · {t.due.slice(0, 10)}
+                          </button>
+                        ))}
+                      {docs
+                        .filter((d) => norm(d.filename).includes(needle))
+                        .slice(0, 10)
+                        .map((d) => (
+                          <button
+                            key={d.digest}
+                            onClick={() => navigate("Documents")}
+                          >
+                            Document · {d.filename}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                  <details className="tableOptions">
+                    <summary>
+                      Table options & bulk changes{" "}
+                      {selected.length > 0 && `· ${selected.length} selected`}
+                    </summary>
+                    <div className="inline">
+                      <label>
+                        Sort by
+                        <select
+                          value={order}
+                          onChange={(e) => {
+                            sort(e.target.value);
+                            localStorage.setItem("order", e.target.value);
+                          }}
+                        >
+                          {[
+                            "Newest",
+                            "Company",
+                            "Role",
+                            "Applied",
+                            "Status",
+                          ].map((x) => (
+                            <option key={x}>{x}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Extra column
+                        <select
+                          value={column}
+                          onChange={(e) => {
+                            extra(e.target.value);
+                            localStorage.setItem("column", e.target.value);
+                          }}
+                        >
+                          <option value="">None</option>
+                          {Object.entries(fields).map(([key, label]) => (
+                            <option value={key} key={key}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        onClick={() => {
+                          remember(stage);
+                          localStorage.setItem("stage", stage);
+                        }}
+                      >
+                        {stage ? "Save status filter" : "Clear saved filter"}
+                      </button>
+                      {preset && (
+                        <button onClick={() => filter(preset)}>
+                          Show saved · {preset}
+                        </button>
+                      )}
+                    </div>
+                    <div className="inline">
+                      <button
+                        onClick={() =>
+                          pick(matches.slice(0, limit).map((j) => j.id))
+                        }
+                      >
+                        Select visible jobs
+                      </button>
+                      <button onClick={() => pick([])}>Clear selection</button>
+                      <label>
+                        New status
+                        <select
+                          value={bulk}
+                          onChange={(e) => changeBulk(e.target.value)}
+                        >
+                          {stages.map((s) => (
+                            <option key={s}>{s}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        className="primary"
+                        disabled={busy || !selected.length}
+                        onClick={applyBulk}
+                      >
+                        Update {selected.length} jobs
+                      </button>
+                    </div>
+                  </details>
+                </>
+              )}
               {matches.length ? (
                 <>
                   <table>
                     <thead>
                       <tr>
+                        {page === "Jobs" && <th>Select</th>}
                         <th>Company</th>
                         <th>Role</th>
                         <th>Status</th>
                         <th>Applied</th>
+                        {page === "Jobs" && column && <th>{fields[column]}</th>}
                         <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {matches.slice(0, limit).map((job) => (
                         <tr key={job.id}>
+                          {page === "Jobs" && (
+                            <td>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${job.company} · ${job.title}`}
+                                checked={selected.includes(job.id)}
+                                onChange={(e) =>
+                                  pick(
+                                    e.target.checked
+                                      ? [...selected, job.id]
+                                      : selected.filter((id) => id !== job.id),
+                                  )
+                                }
+                              />
+                            </td>
+                          )}
                           <td>
                             {job.deleted ? (
                               job.company
@@ -727,6 +1029,18 @@ export default function App() {
                             )}
                             <details>
                               <summary>History</summary>
+                              {plan.tasks
+                                .filter((t) => t.target === job.id)
+                                .map((t) => (
+                                  <p key={t.id}>
+                                    Task · {t.title} · {t.due.slice(0, 10)}
+                                  </p>
+                                ))}
+                              {docs
+                                .filter((d) => d.links.includes(job.id))
+                                .map((d) => (
+                                  <p key={d.digest}>Document · {d.filename}</p>
+                                ))}
                               {job.history.map((item, i) => (
                                 <p key={i}>{item}</p>
                               ))}
@@ -757,6 +1071,9 @@ export default function App() {
                             </select>
                           </td>
                           <td>{job.date || "—"}</td>
+                          {page === "Jobs" && column && (
+                            <td>{job.details[column] || "—"}</td>
+                          )}
                           <td>
                             {!job.deleted && (
                               <button
@@ -963,7 +1280,7 @@ export default function App() {
                 .map((k) => (
                   <label key={k}>
                     {fields[k]}
-                    {k === "description" ? (
+                    {["description", "notes"].includes(k) ? (
                       <textarea
                         rows={4}
                         name={k}

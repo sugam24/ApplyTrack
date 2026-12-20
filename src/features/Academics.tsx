@@ -451,11 +451,13 @@ function Editor({
   );
 }
 
-export default function Academics(props: Props) {
+export default function Academics(props: Props & { focusRecord?: Academic }) {
   const { entries, busy, save } = props;
-  const [kind, select] = useState<Kind>("University");
+  const [kind, select] = useState<Kind>(
+    props.focusRecord?.kind ?? "University",
+  );
   const [draft, edit] = useState<Academic>();
-  const [query, search] = useState("");
+  const [query, search] = useState(props.focusRecord?.name ?? "");
   const [archive, archived] = useState(false);
   const [status, filter] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);

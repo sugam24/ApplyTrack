@@ -46,11 +46,26 @@ The desktop Privacy page edits encrypted rules and simulates decisions using syn
 
 Seventeen frontend tests and seventeen Rust tests passed, counting the separate disposable keyring test. Coverage includes domain boundaries, protected To/Cc/Bcc, rule changes before a request, redacted results, format 4 upgrade and encrypted policy recovery. Cargo check, the production build and all ten simulator examples through the packaged desktop app passed. The simulator does not validate live Gmail parsing or integration.
 
-## V1 progress
+## Gmail test integration 0.7.0
 
-Seven of eleven blueprint phases (0 through 6) meet their core demonstration checks locally. This is approximately 64% by phase count. Phase sizes differ.
+The desktop app has a Gmail test-account page with explicit scope acknowledgement, native client selection, OAuth, local disconnect, revocation, manual and scheduled metadata sync, cancellation and retry. No Google account was connected during development. This build does not request content or classify messages. See README.md for the test-account procedure.
 
-7. Gmail OAuth and offline sync with a test account.
-8. Classification, matching, historical preview, review and undo.
-9. Analytics, accessibility, preferences and onboarding.
-10. Release packaging, upgrade testing and documentation.
+- Browser and React tests. All 19 passed, including the acknowledgement gate, manual mode and offline startup retry. TypeScript and Vite production build passed.
+- Native tests. All 22 standard Rust tests passed, plus two isolated checks with a disposable GNOME keyring and loopback-only synthetic browser callback. Cargo check passed. Tests cover state and PKCE, pagination, stale history, replay, offline failure, policy invalidation and backup exclusion.
+- Packaging. The amd64 deb passed desktop entry, icon, runtime library and isolated launch checks. Apt simulated installation. The startup check keeps Gmail disabled.
+- Pending acceptance. Live consent, refresh expiry, revocation and real Gmail synchronization need a dedicated Google test user with synthetic messages. No test credentials or mailbox data belong in the repository.
+
+## Review, analytics and release rehearsal in 0.9.0
+
+The local desktop build includes message preview, inspection, per-message consent, optional selected analysis, review, linking, task creation and reversible imports. It supports sorting, a saved status filter, bulk status changes, an optional job column, notes, linked history, onboarding, focus indicators, text sizing and cohort analytics.
+
+- React and browser simulation. All 23 jsdom tests passed, including sender inspection before one-time access, cohort counts, focus navigation, shortcut handling and enlarged text. npm run build passed. These are simulated browser interactions.
+- Rust. Cargo check and all 27 standard release tests passed. These include five replay attempts, ambiguous references, quoted history, unknown senders, protected Bcc, late confirmation, undo after a manual edit and resuming an interrupted scan. SQLCipher diagnostics in negative recovery tests are expected. Two additional tests passed against disposable Secret Service and a loopback-only OAuth callback.
+- Storage. A synthetic format 6 profile upgraded, grew to 10,000 jobs, updated ten stages in a transaction, exported an encrypted archive and restored into an independent profile with notes and event history intact. This exercises native storage rather than interactive performance with 10,000 visible rows.
+- Package. Built the amd64 deb. Its extracted launcher, icon, dependencies and isolated WebKit startup passed, including ten privacy simulations and a version round trip. Apt simulated installation with only apply-track added. Static inspection found only the smoke-test version print in application sources. No live account or personal profile was exercised.
+
+## V1 acceptance remaining
+
+1. Use the dedicated synthetic Gmail account described in README.md to check consent, token refresh and revocation, offline retry, actual MIME responses, sender rules and historical import. Inspect test logs for synthetic identifiers. Keep primary Gmail disconnected. Header matching is heuristic and does not authenticate senders.
+2. Check full keyboard-only navigation, readable scaling, notifications, drag and drop, external viewing and native dialogs on the target desktop. Check that counts match the imported test records and undo works after a restart.
+3. Perform a clean system installation, launcher start and upgrade on a disposable desktop profile. Verify backup recovery there before tagging v1.0.0. No release has been published.

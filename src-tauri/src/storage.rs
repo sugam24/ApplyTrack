@@ -1,3 +1,5 @@
+const EVENTS: &str = include_str!("../migrations/007.sql");
+const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
 const PRIVACY: &str = include_str!("../migrations/005.sql");
 use crate::organizer;
@@ -82,6 +84,14 @@ const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, databas
 #[serde(tag = "kind")]
 pub enum Action {
     Load,
+    Mail {
+        decision: crate::gmail::review::Choice,
+    },
+    Bulk {
+        ids: Vec<String>,
+        status: String,
+        date: String,
+    },
     Plan {
         plan: organizer::Plan,
     },
@@ -144,7 +154,7 @@ pub struct Job {
 #[derive(Default)]
 pub struct Storage(pub Mutex<Option<Store>>);
 pub struct Store {
-    db: Connection,
+    pub(crate) db: Connection,
     dir: PathBuf,
     key: String,
     _lock: File,
@@ -174,7 +184,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -187,7 +197,7 @@ fn verify(db: &Connection) -> Result<()> {
         academic::list(db)?;
         if version(db)? >= 4 {
             organizer::verify(db)?;
-            if version(db)? == 5 {
+            if version(db)? >= 5 {
                 privacy::load(db)?;
             }
         }
@@ -199,6 +209,9 @@ fn verify(db: &Connection) -> Result<()> {
 fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
     verify(from)?;
     let tx = to.transaction()?;
+    if version(&tx)? >= 6 {
+        tx.execute("DELETE FROM gmail_session", [])?;
+    }
     tx.execute_batch("DELETE FROM history; DELETE FROM jobs;")?;
     if version(&tx)? >= 3 {
         tx.execute_batch("DELETE FROM academics;")?;
@@ -248,12 +261,18 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             ),
         ]);
     }
-    if version(from)? == 5 {
+    if version(from)? >= 5 {
         tx.execute("DELETE FROM privacy_rules", [])?;
         tables.push((
             "SELECT id,policy FROM privacy_rules",
             "INSERT INTO privacy_rules VALUES(?,?)",
         ));
+    }
+    if version(&tx)? >= 7 {
+        tx.execute("DELETE FROM mail_events", [])?;
+        if version(from)? >= 7 {
+            tables.push(("SELECT fingerprint,conversation,target,event,received,undo,undone FROM mail_events ORDER BY rowid","INSERT INTO mail_events VALUES(?,?,?,?,?,?,?)"));
+        }
     }
     for (select, insert) in tables {
         let mut source = from.prepare(select)?;
@@ -286,8 +305,14 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         if version(db)? >= 4 {
             archive.execute_batch(ORGANIZER)?;
         }
-        if version(db)? == 5 {
+        if version(db)? >= 5 {
             archive.execute_batch(PRIVACY)?;
+        }
+        if version(db)? >= 6 {
+            archive.execute_batch(GMAIL)?;
+        }
+        if version(db)? >= 7 {
+            archive.execute_batch(EVENTS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -329,16 +354,20 @@ impl Store {
             tx.execute_batch(ACADEMICS)?;
             tx.execute_batch(ORGANIZER)?;
             tx.execute_batch(PRIVACY)?;
+            if version(&tx)? == 5 {
+                tx.execute_batch(GMAIL)?;
+            }
+            tx.execute_batch(EVENTS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 5 {
+        if version(&db)? < 7 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v5-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v7-{}.db", Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
@@ -351,7 +380,14 @@ impl Store {
             if version(&tx)? == 3 {
                 tx.execute_batch(ORGANIZER)?;
             }
-            tx.execute_batch(PRIVACY)?;
+            if version(&tx)? == 4 {
+                tx.execute_batch(PRIVACY)?;
+            }
+            if version(&tx)? == 5 {
+                tx.execute_batch(GMAIL)?;
+            }
+            tx.execute_batch(EVENTS)?;
+            crate::gmail::invalidate(&tx)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -398,6 +434,20 @@ impl Store {
     fn change(&mut self, action: Action) -> Result<()> {
         let tx = self.db.transaction()?;
         let (id, event) = match action {
+            Action::Mail { decision } => {
+                crate::gmail::review::apply(&tx, decision)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Bulk { ids, status, date } => {
+                for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
+                    if tx.execute("UPDATE jobs SET status=?, applied=CASE WHEN applied='' AND ?='Applied' THEN ? ELSE applied END WHERE id=? AND deleted=0",params![status,status,date,id])?!=1 {return Err("Missing job".into())}
+                    tx.execute(
+                        "INSERT INTO history(job,event) VALUES(?,?)",
+                        params![id, status],
+                    )?;
+                }
+                return Ok(tx.commit()?);
+            }
             Action::Plan { plan } => {
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
@@ -496,7 +546,12 @@ impl Store {
             &self.dir.join(format!("before-{}.db", Uuid::new_v4())),
             &self.key,
         )?;
-        replace(source, &mut self.db)
+        let prior = crate::gmail::session(&self.db).map_err(|_| "Gmail session unavailable")?;
+        replace(source, &mut self.db)?;
+        if let Some(account) = prior {
+            account.forget();
+        }
+        Ok(())
     }
 
     fn daily(&self) -> Result<()> {
@@ -531,7 +586,7 @@ fn profile_key(profile: &str, exists: bool) -> Result<String> {
     }
 }
 
-fn dialog(args: &[&str]) -> Result<String> {
+pub(crate) fn dialog(args: &[&str]) -> Result<String> {
     let out = std::process::Command::new("/usr/bin/zenity")
         .args(args)
         .output()?;
@@ -602,12 +657,12 @@ impl Store {
         } else {
             (0, 0)
         };
-        let privacy_notice = if version(&source)? == 5 {
+        let privacy_notice = if version(&source)? >= 5 {
             "This also replaces your email privacy rules."
         } else {
             "Your current email privacy rules will be kept."
         };
-        dialog(&["--question","--title=Replace all records?",&format!("--text=Replace ALL records with {} active jobs, {trash} trashed jobs, {count} academic records, {tasks} manual tasks and {docs} documents? {privacy_notice} A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
+        dialog(&["--question","--title=Replace all records?",&format!("--text=Replace ALL records with {} active jobs, {trash} trashed jobs, {count} academic records, {tasks} manual tasks and {docs} documents? {privacy_notice} Gmail will disconnect locally. A local snapshot of current data will be saved first.",total-trash),"--default-cancel"])?;
         self.restore(&source)
     }
 }
@@ -632,12 +687,16 @@ pub async fn privacy_rules(
         let store = guard.as_ref().ok_or(OPEN_ERROR)?;
         if let Some(policy) = update {
             policy.validate()?;
+            app.state::<crate::gmail::Control>().stop();
             store
                 .daily()
                 .map_err(|_| "Could not verify the daily snapshot.")?;
+            let tx = store.db.unchecked_transaction().map_err(|_| OPEN_ERROR)?;
             policy
-                .save(&store.db)
+                .save(&tx)
                 .map_err(|_| "Unable to save privacy rules.")?;
+            crate::gmail::invalidate(&tx)?;
+            tx.commit().map_err(|_| OPEN_ERROR)?;
         }
         privacy::load(&store.db).map_err(|_| "Unable to load privacy rules.".to_string())
     })
@@ -832,7 +891,7 @@ mod tests {
         save(&old, None, sample())?;
         drop(old);
         let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 5);
+        assert_eq!(version(&store.db)?, 7);
         let jobs = store.jobs()?;
         assert_eq!(jobs[0].details["jobId"], "TEST-42");
         store.change(Action::Academic {
@@ -840,7 +899,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -907,7 +966,7 @@ mod tests {
         drop(old);
         let open = || Store::open(dir.clone(), |_| Ok("synthetic".into()));
         let store = open()?;
-        assert_eq!(version(&store.db)?, 5);
+        assert_eq!(version(&store.db)?, 7);
         assert_eq!(store.jobs()?.len(), 1);
         let mut config = serde_json::to_value(privacy::load(&store.db)?)?;
         config["blocked"] = serde_json::json!(["do-not-read@example.test"]);
@@ -924,12 +983,37 @@ mod tests {
         assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
         let older = fs::read_dir(&dir)?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
             .unwrap();
         let source = connect(&older.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 4);
         store.restore(&source)?;
         assert_eq!(serde_json::to_value(privacy::load(&store.db)?)?, config);
+        Ok(())
+    }
+    #[test]
+    fn upgrade_from_v5_excludes_gmail_from_archives() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = connect(&dir.path().join("jobs.db"), "test", false)?;
+        for migration in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY] {
+            old.execute_batch(migration)?;
+        }
+        privacy::Policy::default().save(&old)?;
+        drop(old);
+        let store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
+        assert_eq!(version(&store.db)?, 7);
+        store
+            .db
+            .execute("INSERT INTO gmail_session VALUES(1,'synthetic state')", [])?;
+        let backup = dir.path().join("portable");
+        snapshot(&store.db, &backup, "archive")?;
+        let restored = connect(&backup, "archive", true)?;
+        assert!(crate::gmail::session(&restored).unwrap().is_none());
+        assert_eq!(
+            restored.query_row("SELECT count(*) FROM privacy_rules", [], |r| r
+                .get::<_, i64>(0))?,
+            1
+        );
         Ok(())
     }
     fn add() -> Action {
@@ -998,7 +1082,7 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 5);
+        assert_eq!(version(&store.db)?, 7);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
@@ -1008,10 +1092,59 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v5-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);
+        Ok(())
+    }
+    #[test]
+    fn ten_thousand_jobs_upgrade_bulk_and_recover() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+        for sql in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL] {
+            old.execute_batch(sql)?
+        }
+        save(&old, None, sample())?;
+        drop(old);
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
+        let drafts = (1..10000)
+            .map(|i| {
+                let mut d = sample();
+                d.title = format!("Role {i}");
+                d.details
+                    .insert("notes".into(), format!("Synthetic note {i}"));
+                d
+            })
+            .collect();
+        store.change(Action::Batch { drafts })?;
+        let jobs = store.jobs()?;
+        assert_eq!(jobs.len(), 10000);
+        let ids = jobs.iter().take(10).map(|j| j.id.clone()).collect();
+        store.change(Action::Bulk {
+            ids,
+            status: "Interview".into(),
+            date: "2026-12-02".into(),
+        })?;
+        store.db.execute(
+            "INSERT INTO mail_events VALUES('sample','thread',?,'Interview','2026-12-02','{}',0)",
+            [&jobs[0].id],
+        )?;
+        let backup = dir.path().join("portable");
+        snapshot(&store.db, &backup, "archive")?;
+        let archive = connect(&backup, "archive", true)?;
+        let fresh = tempfile::tempdir()?;
+        let mut target = Store::open(fresh.path().into(), |_| Ok("another".into()))?;
+        target.restore(&archive)?;
+        let restored = target.jobs()?;
+        assert_eq!(restored.len(), 10000);
+        assert_eq!(
+            restored.iter().filter(|j| j.status == "Interview").count(),
+            10
+        );
+        assert_eq!(restored[0].details["notes"], "Synthetic note 9999");
+        assert_eq!(crate::gmail::review::imported(&target.db)?.len(), 1);
         Ok(())
     }
     #[test]

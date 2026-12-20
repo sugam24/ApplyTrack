@@ -130,7 +130,7 @@ export async function checkPrivacyBridge() {
   }
 }
 
-export default function Privacy() {
+export default function Privacy({ onSaved }: { onSaved?: () => void } = {}) {
   const [policy, change] = useState<Policy>();
   const [saved, remember] = useState<Policy>();
   const [error, issue] = useState("");
@@ -149,7 +149,10 @@ export default function Privacy() {
       remember(result);
       change(result);
       show(undefined);
-      if (update) tell("Saved to encrypted storage.");
+      if (update) {
+        tell("Saved to encrypted storage.");
+        onSaved?.();
+      }
     } catch (e) {
       issue(String(e));
     } finally {
@@ -208,7 +211,7 @@ export default function Privacy() {
           <h2>
             <ShieldCheck /> Email privacy
           </h2>
-          <small>Offline · Gmail disconnected</small>
+          <small>Offline simulator</small>
         </header>
         <p>
           Gmail read-only access can cover your entire mailbox, including

@@ -10,3 +10,6 @@ src-tauri/gen/
 *.sqlite*
 exports/
 vault/
+client_secret*.json
+credentials.json
+token.json

@@ -25,3 +25,15 @@ Migration 004 adds a typed planner payload, document content keyed by SHA-256, e
 ## Storage format 5
 
 Migration 005 adds the single privacy_rules policy row. A verified encrypted snapshot precedes the upgrade. Rules are validated on save, load and archive verification. Format 5 archives replace privacy rules, including a return to defaults if no custom rules were saved. Older archives preserve the current policy because they have no privacy settings. The restore prompt identifies which behavior applies. Simulation inputs, decisions and message contents are never part of this table.
+
+## Storage format 6
+
+Migration 006 adds a device-local Gmail session inside SQLCipher. Its single row holds the account address, a random reference to the Linux keyring entry, schedule, history checkpoint, aggregate counts and eligible or review message IDs with dates. It contains no tokens, subjects or raw messages. The app replaces the row only after every page succeeds. Saving privacy rules invalidates the cached decisions and cursor in one transaction.
+
+The session is excluded from all archive copies. A restore clears local Gmail state and attempts keyring cleanup. It cannot revoke remote consent. Reconnect explicitly after restoring. Existing formats receive an encrypted pre-upgrade snapshot.
+
+## Storage format 7
+
+Version 0.9.0 upgrades formats 1–6 after making an encrypted before-v7 snapshot. Migration 007 copies job details into a table that accepts notes. Scholarship records may also store Submitted on. The mail_events table records account-scoped message and thread fingerprints, event, date, target, undo information and reversal flag. An ignored message stores a fingerprint without a target. Restoring an older backup clears the ledger. Restoring format 7 retains replay protection and undo.
+
+The existing device-only session now includes thread identifiers, header fingerprints, partial scan progress and pending suggestions. Upgrading clears earlier metadata decisions while retaining the connection. Session state is still excluded from exports. User-visible records, events and privacy policies are included. Disconnecting removes session state and credentials. It leaves workspace history and deduplication fingerprints intact.

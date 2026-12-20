@@ -18,6 +18,7 @@ export const fields: Record<string, string> = {
   priority: "Priority",
   tags: "Tags",
   description: "Description",
+  notes: "Notes",
 };
 export const columns: Record<string, string> = {
   company: "Company",

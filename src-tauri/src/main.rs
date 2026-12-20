@@ -1,4 +1,5 @@
 mod academic;
+mod gmail;
 mod organizer;
 mod privacy;
 mod storage;
@@ -36,8 +37,10 @@ fn frontend_ready(window: tauri::WebviewWindow, version: String) -> Result<(), S
 fn main() {
     tauri::Builder::default()
         .manage(storage::Storage::default())
+        .manage(gmail::Control::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            gmail::gmail,
             frontend_ready,
             storage::records,
             privacy::simulate_privacy,

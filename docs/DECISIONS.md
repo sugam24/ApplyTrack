@@ -23,3 +23,17 @@ Store document bytes inside SQLCipher so a consistent snapshot includes the vaul
 The desktop simulator passes metadata to one Rust decision function. Rules and approvals are loaded only on the Privacy page. A counter implements the transport during simulation. The only permitted transport operation targets an individual message ID. History windows use inclusive local dates. Unfamiliar candidates require review in Balanced mode. Explicitly selecting Automatic broadens the relevant candidates without overriding exclusions.
 
 Before real integration, validate provider metadata and sender identity, bind identifiers to the account, and recheck the latest saved policy immediately before each read. Simulation metadata and one-time choices are transient. No live mailbox actions are present.
+
+## 0.7.0
+
+Test-account OAuth uses the system browser, loopback on an ephemeral IPv4 port, random state and S256 PKCE. Only fixed Google endpoints are contacted. The desktop client file and address prompt stay in Rust. Refresh credentials live in Secret Service and access tokens last for one operation. Account identity is checked before scanning. Manual synchronization is the default.
+
+The sync adapter requests candidate identifiers, label mapping and selected metadata. It discards headers after applying the existing policy. It never requests full messages, attachments or whole threads. The UI receives aggregate counts. Unknown senders can remain pending review. Header-based decisions are provisional. Classification and body access require additional validation in phase 8.
+
+## Mail review and analytics in 0.9.0
+
+Keep scheduled sync metadata-only. Persist partial full-scan progress on the first eligible item and every 25 eligible items. Reuse it only on the same date and history watermark, after repeating candidate discovery. Recheck account, message identity, local policy and revision before individual content requests. Process only the first supported plain-text part. Headers, body and credentials stay out of logs. The inspected sender is returned transiently to the review screen.
+
+Each review runs in a transaction with an account-scoped unique fingerprint. Only an explicitly opted-in selection can automatically apply strong matches for allowed contacts. Automated rejections additionally require an active dated job. Other events need review. A linked conversation ranks first, then application reference, employer plus job ID, professor address and cycle, then name or role. Ambiguity requires manual linking. Undo compares recorded values with current values before reversing them. An edit that restores the identical value cannot be distinguished from the original value.
+
+Preferences are limited to nonsecret presentation choices. Saved filters store the stage only. Group metrics by distinct active dated application IDs and count imported substantive events separately from automatic acknowledgements.

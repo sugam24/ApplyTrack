@@ -9,4 +9,5 @@ env -i APPLYTRACK_TEST_KEYRING=isolated PATH=/usr/bin:/bin HOME="$root" XDG_RUNT
   dbus-run-session -- bash -eu -c '
     printf %s synthetic-test-only | gnome-keyring-daemon --unlock --components=secrets >/dev/null
     timeout 30s "$1" --ignored --exact storage::tests::keyring_restart
+    timeout 30s "$1" --ignored --exact gmail::oauth::isolated_signin
   ' bash "${1:?Specify the compiled test executable}"

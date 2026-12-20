@@ -17,15 +17,15 @@ pub struct Policy {
     history: String,
     start: String,
     end: String,
-    subdomains: bool,
-    domains: Vec<String>,
-    blocked: Vec<String>,
+    pub(crate) subdomains: bool,
+    pub(crate) domains: Vec<String>,
+    pub(crate) blocked: Vec<String>,
     protected_labels: Vec<String>,
     protected_threads: Vec<String>,
     sensitive: Vec<String>,
-    contacts: Vec<String>,
-    labels: Vec<String>,
-    threads: Vec<String>,
+    pub(crate) contacts: Vec<String>,
+    pub(crate) labels: Vec<String>,
+    pub(crate) threads: Vec<String>,
 }
 
 impl Default for Policy {
@@ -81,7 +81,7 @@ fn domain(address: &str) -> Option<&str> {
 fn same(values: &[String], s: &str) -> bool {
     values.iter().any(|v| v.eq_ignore_ascii_case(s))
 }
-fn matches_domain(host: &str, root: &str, subdomains: bool) -> bool {
+pub(crate) fn matches_domain(host: &str, root: &str, subdomains: bool) -> bool {
     host.eq_ignore_ascii_case(root)
         || (subdomains
             && host
@@ -94,7 +94,7 @@ fn date(value: &str) -> Result<NaiveDate, &'static str> {
 }
 
 impl Policy {
-    fn range(&self, today: NaiveDate) -> Result<(NaiveDate, NaiveDate), &'static str> {
+    pub(crate) fn range(&self, today: NaiveDate) -> Result<(NaiveDate, NaiveDate), &'static str> {
         let first = match self.history.as_str() {
             "7d" => today - chrono::Days::new(6),
             "30d" => today - chrono::Days::new(29),
@@ -173,21 +173,21 @@ pub fn load(db: &Connection) -> crate::storage::Result<Policy> {
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
-    id: String,
-    thread: String,
-    from: String,
-    to: Vec<String>,
-    cc: Vec<String>,
-    bcc: Vec<String>,
-    labels: Vec<String>,
-    subject: String,
-    date: String,
-    sent: bool,
-    complete: bool,
+    pub(crate) id: String,
+    pub(crate) thread: String,
+    pub(crate) from: String,
+    pub(crate) to: Vec<String>,
+    pub(crate) cc: Vec<String>,
+    pub(crate) bcc: Vec<String>,
+    pub(crate) labels: Vec<String>,
+    pub(crate) subject: String,
+    pub(crate) date: String,
+    pub(crate) sent: bool,
+    pub(crate) complete: bool,
 }
 
 #[derive(PartialEq, Debug, Serialize, Clone, Copy)]
-enum Decision {
+pub(crate) enum Decision {
     Blocked,
     Ignored,
     Review,
@@ -278,7 +278,7 @@ fn sensitive(subject: &str) -> bool {
         })
 }
 
-fn decide(p: &Policy, m: &Metadata, today: NaiveDate) -> (Decision, &'static str) {
+pub(crate) fn decide(p: &Policy, m: &Metadata, today: NaiveDate) -> (Decision, &'static str) {
     use Decision::*;
     let recipients: Vec<_> = m.to.iter().chain(&m.cc).chain(&m.bcc).collect();
     let Ok(received) = date(&m.date) else {
