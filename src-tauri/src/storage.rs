@@ -1,6 +1,8 @@
 const EVENTS: &str = include_str!("../migrations/007.sql");
 const FILES: &str = include_str!("../migrations/008.sql");
 const SERIALS: &str = include_str!("../migrations/009.sql");
+const DROPS: &str = include_str!("../migrations/010.sql");
+use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
 const PRIVACY: &str = include_str!("../migrations/005.sql");
@@ -32,9 +34,9 @@ pub struct Draft {
 /// A file attached from the job form, stored like any other document.
 #[derive(Deserialize, Clone)]
 pub struct Upload {
-    field: String,
-    filename: String,
-    encoded: String,
+    pub(crate) field: String,
+    pub(crate) filename: String,
+    pub(crate) encoded: String,
 }
 
 fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<String> {
@@ -133,6 +135,8 @@ fn save_with(
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
+/// The storage format this build writes.
+const CURRENT: i64 = 10;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -206,6 +210,19 @@ pub enum Action {
         date: String,
     },
     Trash {
+        id: String,
+        deleted: bool,
+    },
+    Drop {
+        drop: drops::CvDrop,
+        #[serde(default)]
+        uploads: Vec<Upload>,
+    },
+    DropStatus {
+        id: String,
+        status: String,
+    },
+    DropTrash {
         id: String,
         deleted: bool,
     },
@@ -327,7 +344,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -362,6 +379,9 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
     if version(&tx)? >= 3 {
         tx.execute_batch("DELETE FROM academics;")?;
     }
+    if version(&tx)? >= 10 {
+        tx.execute_batch("DELETE FROM cv_drops;")?;
+    }
     if version(&tx)? >= 4 {
         tx.execute_batch("DELETE FROM planner; DELETE FROM documents;")?;
     }
@@ -389,6 +409,12 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
         tables.push((
             "SELECT source,target FROM academic_links ORDER BY rowid",
             "INSERT INTO academic_links VALUES(?,?)",
+        ));
+    }
+    if version(from)? >= 10 && version(&tx)? >= 10 {
+        tables.push((
+            "SELECT id,company,dropped,status,cv,url,website,interest,contact,notes,deleted FROM cv_drops ORDER BY rowid",
+            "INSERT INTO cv_drops VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         ));
     }
     if version(from)? >= 4 {
@@ -480,6 +506,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 9 {
             archive.execute_batch(SERIALS)?;
+        }
+        if version(db)? >= 10 {
+            archive.execute_batch(DROPS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -641,16 +670,17 @@ impl Store {
             tx.execute_batch(EVENTS)?;
             tx.execute_batch(FILES)?;
             tx.execute_batch(SERIALS)?;
+            tx.execute_batch(DROPS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 9 {
+        if version(&db)? < 10 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v9-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v{}-{}.db", CURRENT, Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
@@ -676,7 +706,10 @@ impl Store {
             if version(&tx)? == 7 {
                 tx.execute_batch(FILES)?;
             }
-            tx.execute_batch(SERIALS)?;
+            if version(&tx)? == 8 {
+                tx.execute_batch(SERIALS)?;
+            }
+            tx.execute_batch(DROPS)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -747,13 +780,28 @@ impl Store {
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
             }
+            Action::Drop { drop, uploads } => {
+                drops::save(&tx, drop, uploads)?;
+                return Ok(tx.commit()?);
+            }
+            Action::DropStatus { id, status } => {
+                drops::status(&tx, &id, &status)?;
+                return Ok(tx.commit()?);
+            }
+            Action::DropTrash { id, deleted } => {
+                drops::trash(&tx, &id, deleted)?;
+                return Ok(tx.commit()?);
+            }
             Action::Purge { id } => {
                 tx.execute(
                     "DELETE FROM history WHERE job=? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=1)",
                     params![id, id],
                 )?;
-                let removed = tx.execute("DELETE FROM jobs WHERE id=? AND deleted=1", [&id])?
+                let mut removed = tx.execute("DELETE FROM jobs WHERE id=? AND deleted=1", [&id])?
                     + tx.execute("DELETE FROM academics WHERE id=? AND archived=1", [&id])?;
+                if drops::present(&tx)? {
+                    removed += tx.execute("DELETE FROM cv_drops WHERE id=? AND deleted=1", [&id])?;
+                }
                 if removed != 1 {
                     return Err("Only records in the trash or archive can be deleted".into());
                 }
@@ -1144,6 +1192,7 @@ pub struct Workspace {
     folder: String,
     jobs: Vec<Job>,
     academics: Vec<academic::Record>,
+    drops: Vec<drops::CvDrop>,
 }
 #[tauri::command]
 pub async fn records(
@@ -1272,6 +1321,7 @@ fn dispatch(
         },
         jobs: store.jobs().map_err(|_| OPEN_ERROR)?,
         academics: academic::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        drops: drops::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
 }
 
@@ -1329,7 +1379,7 @@ mod tests {
         let key = profile_key("desktop", true)?;
         let db = connect(&path, &key, true)?;
         verify(&db)?;
-        // 5 rehearses 0.6.0 to the current schema. 9 rehearses a same-schema
+        // 5 rehearses 0.6.0 to the current schema. CURRENT rehearses a same-schema
         // upgrade such as 1.0.0-rc.1 to 1.0.0, which must not migrate or snapshot.
         let from: i64 = std::env::var("APPLYTRACK_UPGRADE_FROM")
             .unwrap_or_else(|_| "5".into())
@@ -1337,13 +1387,13 @@ mod tests {
         let pre_upgrade = |profile: &Path| -> Result<Vec<PathBuf>> {
             Ok(fs::read_dir(profile)?
                 .flatten()
-                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v9-"))
+                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v10-"))
                 .map(|f| f.path())
                 .collect())
         };
         match std::env::var("APPLYTRACK_UPGRADE_STEP")?.as_str() {
-            "seed" if from == 9 => {
-                assert_eq!(version(&db)?, 9);
+            "seed" if from == CURRENT => {
+                assert_eq!(version(&db)?, CURRENT);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 drop(db);
                 let db = connect(&path, &key, false)?;
@@ -1351,8 +1401,8 @@ mod tests {
                 save(&tx, None, sample())?;
                 tx.commit()?;
             }
-            "verify" if from == 9 => {
-                assert_eq!(version(&db)?, 9);
+            "verify" if from == CURRENT => {
+                assert_eq!(version(&db)?, CURRENT);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 let count:i64=db.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
                 assert_eq!(count, 1);
@@ -1375,11 +1425,11 @@ mod tests {
                 tx.commit()?;
             }
             "verify" => {
-                assert_eq!(version(&db)?, 9);
+                assert_eq!(version(&db)?, CURRENT);
                 let snapshots = fs::read_dir(&profile)?.collect::<std::io::Result<Vec<_>>>()?;
                 let mut old = snapshots
                     .iter()
-                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v9-"));
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v10-"));
                 let backup = connect(
                     &old.next().ok_or("Missing upgrade snapshot")?.path(),
                     &key,
@@ -1484,7 +1534,7 @@ mod tests {
         save(&old, None, sample())?;
         drop(old);
         let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         let jobs = store.jobs()?;
         assert_eq!(jobs[0].details["jobId"], "TEST-42");
         store.change(Action::Academic {
@@ -1492,7 +1542,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -1559,7 +1609,7 @@ mod tests {
         drop(old);
         let open = || Store::open(dir.clone(), |_| Ok("synthetic".into()));
         let store = open()?;
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         assert_eq!(store.jobs()?.len(), 1);
         let mut config = serde_json::to_value(privacy::load(&store.db)?)?;
         config["blocked"] = serde_json::json!(["do-not-read@example.test"]);
@@ -1576,7 +1626,7 @@ mod tests {
         assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
         let older = fs::read_dir(&dir)?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
             .unwrap();
         let source = connect(&older.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 4);
@@ -1594,7 +1644,7 @@ mod tests {
         privacy::Policy::default().save(&old)?;
         drop(old);
         let store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         store
             .db
             .execute("INSERT INTO gmail_session VALUES(1,'synthetic state')", [])?;
@@ -1656,7 +1706,7 @@ mod tests {
         let db_file = root.join("Data/applytrack.db");
         assert!(fs::read(&db_file)?.starts_with(b"SQLite format 3"));
         assert_eq!(store.jobs()?.len(), 1);
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         let session: i64 = store.db.query_row("SELECT count(*) FROM gmail_session", [], |r| r.get(0))?;
         assert_eq!(session, 1, "a connected Gmail account stays connected");
         assert_eq!(fs::read(root.join("Documents/CVs/Synthetic CV.pdf"))?, pdf);
@@ -1791,7 +1841,7 @@ mod tests {
         academic::save(&old, academic_record("University", "Example University", "Researching", vec![]))?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         let numbers = |store: &Store| -> Result<Vec<(String, i64)>> {
             Ok(store.jobs()?.into_iter().map(|j| (j.title, j.serial)).collect())
         };
@@ -1820,13 +1870,72 @@ mod tests {
         // An older copy without numbers is numbered in its original order.
         let before = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
             .ok_or("Missing upgrade snapshot")?;
         fresh.restore(&connect(&before.path(), "synthetic", true)?)?;
         assert_eq!(
             numbers(&fresh)?,
             [("Third".into(), 3), ("Second".into(), 2), ("First".into(), 1)]
         );
+        Ok(())
+    }
+    #[test]
+    fn cv_drops_keep_each_cv_get_d_numbers_and_survive_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let pdf = |text: &str| BASE64_STANDARD.encode(text);
+        let first = drops::CvDrop {
+            id: String::new(),
+            company: "Example Labs".into(),
+            dropped: "2026-11-02".into(),
+            status: "Dropped".into(),
+            cv: String::new(),
+            url: "https://example.test/careers".into(),
+            website: "https://example.test".into(),
+            interest: "Backend, data".into(),
+            contact: String::new(),
+            notes: String::new(),
+            deleted: false,
+            serial: 0,
+        };
+        let upload = |name: &str, body: &str| Upload {
+            field: "cv".into(),
+            filename: name.into(),
+            encoded: pdf(body),
+        };
+        store.change(Action::Drop { drop: first.clone(), uploads: vec![upload("cv-v1.pdf", "first synthetic cv")] })?;
+        store.change(Action::Drop {
+            drop: drops::CvDrop { dropped: "2026-12-15".into(), ..first.clone() },
+            uploads: vec![upload("cv-v2.pdf", "second synthetic cv")],
+        })?;
+        let list = drops::list(&store.db)?;
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].dropped, "2026-12-15");
+        assert_eq!((list[0].serial, list[1].serial), (2, 1));
+        assert_ne!(list[0].cv, list[1].cv);
+        let docs = organizer::documents(&store.db, &store.files)?;
+        assert_eq!(docs.len(), 2);
+        // Bad links and statuses are refused.
+        let bad = drops::CvDrop { url: "javascript:alert(1)".into(), ..first.clone() };
+        assert!(store.change(Action::Drop { drop: bad, uploads: vec![] }).is_err());
+        assert!(store.change(Action::DropStatus { id: list[0].id.clone(), status: "Hired?".into() }).is_err());
+        store.change(Action::DropStatus { id: list[0].id.clone(), status: "In touch".into() })?;
+        // A backup copy keeps drops and their numbers.
+        let scratch = tempfile::tempdir()?;
+        let archive = scratch.path().join("copy.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let fresh = tempfile::tempdir()?;
+        let mut other = Store::open(fresh.path().into(), |_| Ok("synthetic-2".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        let copied = drops::list(&other.db)?;
+        assert_eq!(copied.len(), 2);
+        assert_eq!(copied[0].status, "In touch");
+        assert_eq!(copied[0].serial, 2);
+        // Only a drop in the trash can be deleted for good.
+        assert!(store.change(Action::Purge { id: list[1].id.clone() }).is_err());
+        store.change(Action::DropTrash { id: list[1].id.clone(), deleted: true })?;
+        store.change(Action::Purge { id: list[1].id.clone() })?;
+        assert_eq!(drops::list(&store.db)?.len(), 1);
         Ok(())
     }
     #[test]
@@ -1895,7 +2004,7 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 9);
+        assert_eq!(version(&store.db)?, CURRENT);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
@@ -1906,7 +2015,7 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v10-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);

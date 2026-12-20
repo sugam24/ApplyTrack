@@ -1,5 +1,6 @@
 mod academic;
 mod desktop;
+mod drops;
 mod gmail;
 mod organizer;
 mod privacy;

@@ -7,6 +7,7 @@ import type { Academic, FileChanges } from "../features/Academics";
 import type { Plan, Event, Task } from "../features/schedule";
 import type { Doc } from "../features/Vault";
 import type { Op } from "../features/Planner";
+import type { CvDrop } from "../features/Drops";
 import {
   groupOf,
   stagesByGroup,
@@ -20,6 +21,7 @@ import { Segmented, Select, type Option } from "../ui/controls";
 export type Page =
   | "Dashboard"
   | "Applications"
+  | "CV drops"
   | "Calendar"
   | "Documents"
   | "Insights"
@@ -47,6 +49,7 @@ export type Ctx = {
   busy: boolean;
   jobs: Job[];
   academics: Academic[];
+  drops: CvDrop[];
   plan: Plan;
   docs: Doc[];
   events: Event[];
@@ -68,6 +71,10 @@ export type Ctx = {
   editJob: (job?: Job, company?: string) => void;
   setJobStatus: (job: Job, status: string) => void;
   trashJob: (job: Job, deleted: boolean) => void;
+  /** Opens the CV drop form: a new drop, an edit, or dropping again from an earlier one. */
+  editDrop: (what: { drop?: CvDrop; from?: CvDrop }) => void;
+  setDropStatus: (drop: CvDrop, status: string) => void;
+  trashDrop: (drop: CvDrop, deleted: boolean) => void;
   /** Asks, then deletes a trashed job or archived record for good, with a few seconds to undo. */
   purge: (id: string, label: string) => void;
   bulkStatus: (ids: string[], status: string) => Promise<boolean | void>;

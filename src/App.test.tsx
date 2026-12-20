@@ -360,3 +360,34 @@ it("asks before deleting a trashed job forever and offers undo", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
   expect(screen.getByText("Tester")).toBeTruthy();
 });
+
+it("records a CV drop, drops again with a new CV and keeps the earlier one", async () => {
+  render(<App />);
+  nav("CV drops");
+  fireEvent.click(screen.getByRole("button", { name: "Drop a CV" }));
+  let form = dialog("Drop a CV");
+  fill("Company", "Example Labs", form);
+  fireEvent.change(within(form).getByLabelText(/^Roles or teams/), { target: { value: "Backend" } });
+  fireEvent.change(within(form).getByLabelText("Upload CV sent"), {
+    target: { files: [new File(["v1"], "cv-v1.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.click(within(form).getByText("Save drop"));
+  await closed("Drop a CV");
+  const card = screen.getByRole("article", { name: "CV drop Example Labs" });
+  expect(within(card).getByText("D1")).toBeTruthy();
+  expect(within(card).getByText("cv-v1.pdf")).toBeTruthy();
+  fireEvent.click(within(card).getByRole("button", { name: /Drop again/ }));
+  form = dialog("Drop a CV");
+  expect((within(form).getByLabelText("Company") as HTMLInputElement).value).toBe("Example Labs");
+  fireEvent.change(within(form).getByLabelText("Upload CV sent"), {
+    target: { files: [new File(["v2"], "cv-v2.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.click(within(form).getByText("Save drop"));
+  await closed("Drop a CV");
+  const again = screen.getByRole("article", { name: "CV drop Example Labs" });
+  expect(within(again).getByText("cv-v2.pdf")).toBeTruthy();
+  expect(within(again).getByText("Earlier drops")).toBeTruthy();
+  expect(within(again).getByText("cv-v1.pdf")).toBeTruthy();
+  pick("Status for Example Labs", "In touch", again);
+  expect(within(again).getByRole("button", { name: "Status for Example Labs" }).textContent).toContain("In touch");
+});

@@ -97,6 +97,16 @@ const table: Record<string, Record<string, Group>> = {
     "Not interested": "Rejected",
     "No response": "No reply",
   },
+  /* A CV left with a company that had no opening. */
+  Drop: {
+    Dropped: "In progress",
+    Acknowledged: "In progress",
+    "In touch": "In progress",
+    Interview: "In progress",
+    Offer: "Successful",
+    "Not now": "Rejected",
+    "No response": "No reply",
+  },
   University: {
     Researching: "Planned",
     Shortlisted: "Planned",
@@ -118,7 +128,7 @@ export function stagesByGroup(kind: string) {
 export const noReplyStage = (kind: string) =>
   kind === "Job" || kind in table ? "No response" : "";
 
-export const tag = (kind: "J" | "A", serial: number | undefined) =>
+export const tag = (kind: "J" | "A" | "D", serial: number | undefined) =>
   serial ? kind + serial : kind + "–";
 export const jobTag = (j: Job) => tag("J", j.serial);
 export const academicTag = (a: Academic) => tag("A", a.serial);

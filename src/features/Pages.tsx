@@ -1,4 +1,5 @@
 /* Smaller pages: Organizations, Trash & archive, Import & export, Settings. */
+import { TrashDrops } from "./Drops";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Building2, FolderOpen, Plus, Search } from "lucide-react";
@@ -130,15 +131,23 @@ export function Organizations() {
 }
 
 export function TrashPage() {
-  const { pair } = useApp();
+  const { pair, jobs, drops } = useApp();
+  const showJobs = jobs.some((j) => j.deleted) || !drops.some((d) => d.deleted);
   return (
     <>
       <p className="muted">
         {pair === "professional"
-          ? "Jobs in the trash stay here with their history for as long as you like. Nothing is ever removed automatically; only Delete forever removes one."
+          ? "Jobs and CV drops in the trash stay here with their history for as long as you like. Nothing is ever removed automatically; only Delete forever removes one."
           : "Archived programs, scholarships, professors and universities stay here with everything they held. Nothing is ever removed automatically; only Delete forever removes one."}
       </p>
-      {pair === "professional" ? <TrashJobs /> : <ArchivedAcademics />}
+      {pair === "professional" ? (
+        <>
+          {showJobs && <TrashJobs />}
+          <TrashDrops />
+        </>
+      ) : (
+        <ArchivedAcademics />
+      )}
     </>
   );
 }

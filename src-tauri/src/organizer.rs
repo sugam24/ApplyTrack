@@ -221,7 +221,14 @@ pub fn verify(db: &Connection) -> Result<()> {
             return Err("Document integrity failure".into());
         }
     }
-    let missing:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM document_links WHERE target NOT IN (SELECT id FROM jobs UNION SELECT id FROM academics))",[],|r|r.get(0))?;
+    let missing: bool = db.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM document_links WHERE target NOT IN (SELECT id FROM jobs UNION SELECT id FROM academics{}))",
+            if crate::drops::present(db)? { " UNION SELECT id FROM cv_drops" } else { "" }
+        ),
+        [],
+        |r| r.get(0),
+    )?;
     if missing {
         return Err("Missing document target".into());
     }
@@ -293,7 +300,14 @@ pub fn link(db: &Connection, digest: String, targets: Vec<String>, replace: bool
         db.execute("DELETE FROM document_links WHERE digest=?", [&digest])?;
     }
     for target in targets {
-        let valid:bool=db.query_row("SELECT EXISTS(SELECT id FROM jobs WHERE id=?1 UNION SELECT id FROM academics WHERE id=?1)",[&target],|r|r.get(0))?;
+        let valid: bool = db.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT id FROM jobs WHERE id=?1 UNION SELECT id FROM academics WHERE id=?1{})",
+                if crate::drops::present(db)? { " UNION SELECT id FROM cv_drops WHERE id=?1" } else { "" }
+            ),
+            [&target],
+            |r| r.get(0),
+        )?;
         if !valid {
             return Err("Missing application".into());
         }

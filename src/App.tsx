@@ -7,6 +7,7 @@ import {
   ChartColumn,
   ClipboardList,
   FileSpreadsheet,
+  FileUp,
   Files,
   LayoutDashboard,
   Mail,
@@ -35,6 +36,7 @@ import Csv from "./features/Csv";
 import Dashboard from "./features/Dashboard";
 import JobsPage, { JobForm, JobPanel } from "./features/Jobs";
 import { Organizations, SettingsPage, TrashPage } from "./features/Pages";
+import DropsPage, { DropForm, dropTag, type CvDrop, type DropUpload } from "./features/Drops";
 import { academicTag, groupOf, jobTag, type Track, type TrackView } from "./features/status";
 import {
   AppContext,
@@ -50,6 +52,7 @@ import { Modal, todayIso } from "./ui/controls";
 const icons: Record<Page, typeof LayoutDashboard> = {
   Dashboard: LayoutDashboard,
   Applications: ClipboardList,
+  "CV drops": FileUp,
   Calendar: CalendarDays,
   Documents: Files,
   Insights: ChartColumn,
@@ -63,7 +66,7 @@ const icons: Record<Page, typeof LayoutDashboard> = {
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
-  ["Track", ["Dashboard", "Applications", "Calendar", "Documents"]],
+  ["Track", ["Dashboard", "Applications", "CV drops", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
   ["Setup", ["Gmail", "Privacy", "Settings"]],
@@ -73,6 +76,7 @@ type AppInfo = { version: string; platform: string; smoke_test: boolean };
 type Workspace = {
   jobs: Job[];
   academics: Academic[];
+  drops?: CvDrop[];
   plan: Plan;
   documents: Doc[];
   folder: string;
@@ -110,6 +114,7 @@ export default function App() {
   const [version, setVersion] = useState("preview");
   const [records, setRecords] = useState<Job[]>([]);
   const [academics, setAcademics] = useState<Academic[]>([]);
+  const [drops, setDrops] = useState<CvDrop[]>([]);
   const [plan, setPlan] = useState<Plan>(initial);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folder, setFolder] = useState("");
@@ -140,6 +145,7 @@ export default function App() {
       lastBackup(data.verified);
       setDocs(data.documents);
       setAcademics(data.academics);
+      setDrops(data.drops ?? []);
       setReady(true);
       if (["Import", "LocalRestore"].includes(action.kind)) {
         void mail.run("Status");
@@ -171,19 +177,21 @@ export default function App() {
     const m = new Map<string, string>();
     for (const j of records)
       m.set(j.id, jobTag(j) + " · " + j.company + " · " + j.title + (j.deleted ? " (trash)" : ""));
+    for (const d of drops) m.set(d.id, dropTag(d) + " · CV drop · " + d.company + (d.deleted ? " (trash)" : ""));
     for (const a of academics)
       m.set(
         a.id,
         academicTag(a) + " · " + a.name + (a.body.fields.Intake ? " · " + a.body.fields.Intake : "") + (a.archived ? " (archived)" : ""),
       );
     return m;
-  }, [records, academics]);
+  }, [records, academics, drops]);
   const tracks = useMemo(() => {
     const m = new Map<string, Track>();
     for (const j of records) m.set(j.id, "professional");
     for (const a of academics) m.set(a.id, "academic");
+    for (const d of drops) m.set(d.id, "professional");
     return m;
-  }, [records, academics]);
+  }, [records, academics, drops]);
   const events = useMemo(() => schedule(plan, records, academics, now), [plan, records, academics, now]);
 
   /* ---------- calendar ---------- */
@@ -285,6 +293,7 @@ export default function App() {
     else {
       setRecords((rs) => rs.filter((j) => j.id !== id));
       setAcademics((as) => as.filter((a) => a.id !== id));
+      setDrops((ds) => ds.filter((d) => d.id !== id));
     }
   }
   function startPurge(id: string, label: string) {
@@ -352,6 +361,27 @@ export default function App() {
   useEffect(() => {
     latest.current = records;
   }, [records]);
+
+  /* ---------- CV drops ---------- */
+  const [dropForm, setDropForm] = useState<{ drop?: CvDrop; from?: CvDrop } | null>(null);
+  async function saveDrop(drop: CvDrop, uploads: DropUpload[]) {
+    if (native) return run({ kind: "Drop", drop, uploads });
+    setDrops((ds) =>
+      drop.id
+        ? ds.map((d) => (d.id === drop.id ? drop : d))
+        : [{ ...drop, id: crypto.randomUUID(), serial: nextSerial(ds) }, ...ds],
+    );
+    return true;
+  }
+  function setDropStatus(drop: CvDrop, status: string) {
+    if (status === drop.status) return;
+    if (native) void run({ kind: "DropStatus", id: drop.id, status });
+    else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, status } : d)));
+  }
+  function trashDrop(drop: CvDrop, deleted: boolean) {
+    if (native) void run({ kind: "DropTrash", id: drop.id, deleted });
+    else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, deleted } : d)));
+  }
 
   /* ---------- academics ---------- */
   const [academicForm, setAcademicForm] = useState<Academic | null>(null);
@@ -494,6 +524,7 @@ export default function App() {
     busy,
     jobs: undo ? records.filter((j) => j.id !== undo.id) : records,
     academics: undo ? academics.filter((x) => x.id !== undo.id) : academics,
+    drops: undo ? drops.filter((x) => x.id !== undo.id) : drops,
     plan,
     docs,
     events,
@@ -513,6 +544,9 @@ export default function App() {
     editJob: (job, company) => setJobForm({ job, company }),
     setJobStatus,
     trashJob,
+    editDrop: (what) => setDropForm(what),
+    setDropStatus,
+    trashDrop,
     purge: (id, label) => confirmPurge({ id, label }),
     bulkStatus,
     editAcademic: (r) => {
@@ -540,6 +574,7 @@ export default function App() {
       switcher: "pair",
       sub: ctx.pair === "academic" ? "PhD and Master's programs, scholarships and professors" : "Jobs and internships",
     },
+    "CV drops": { sub: "For companies with no opening right now. Keep the CV you sent each time, and drop a newer one later." },
     Calendar: { switcher: "both", sub: "Deadlines, interviews, follow-ups and your own tasks" },
     Documents: { switcher: "both", sub: "Every file, and where you used it" },
     Insights: { switcher: "both", sub: "How your applications are going" },
@@ -548,7 +583,7 @@ export default function App() {
       sub: ctx.pair === "academic" ? "Universities, with their country and website" : "Companies you applied to, with their website",
     },
     "Import & export": { sub: "Move jobs in and out as CSV spreadsheets" },
-    Trash: { switcher: "pair", sub: pairName === "Academics" ? "Archived academic records" : "Jobs moved to the trash" },
+    Trash: { switcher: "pair", sub: pairName === "Academics" ? "Archived academic records" : "Jobs and CV drops moved to the trash" },
     Gmail: { sub: "Optional. Import replies from a Gmail account, one approved message at a time." },
     Privacy: { sub: "What ApplyTrack may and may not read in your mail" },
     Settings: {},
@@ -608,7 +643,7 @@ export default function App() {
           <PageHeader title={page === "Trash" ? "Trash & archive" : page} sub={heads[page].sub} switcher={heads[page].switcher} />
           {!native && <p className="practice">Practice mode · records disappear when you reload or close the browser.</p>}
           {prompting && <p role="status" className="toast">Waiting for the file window… it may be behind ApplyTrack.</p>}
-          {notice && !jobForm && !academicForm && (
+          {notice && !jobForm && !academicForm && !dropForm && (
             <p role="status" className="toast">
               {notice}
               <button className="link" onClick={() => message("")}>
@@ -644,6 +679,7 @@ export default function App() {
               )}
               {page === "Applications" &&
                 (ctx.pair === "professional" ? <JobsPage preset={preset} /> : <AcademicsPage preset={preset} />)}
+              {page === "CV drops" && <DropsPage />}
               {page === "Calendar" && (
                 <Planner
                   initialFilter={preset.calendar ?? ""}
@@ -750,6 +786,14 @@ export default function App() {
           onClose={() => setJobForm(null)}
           save={saveJob}
           error={jobForm ? notice : ""}
+        />
+        <DropForm
+          open={!!dropForm}
+          drop={dropForm?.drop}
+          from={dropForm?.from}
+          onClose={() => setDropForm(null)}
+          save={saveDrop}
+          error={dropForm ? notice : ""}
         />
         <AcademicEditor open={!!academicForm} initial={academicForm ?? undefined} onClose={() => setAcademicForm(null)} />
         {taskDraft && (

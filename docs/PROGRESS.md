@@ -154,6 +154,12 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.3.0: CV drops
+
+- The user asked for a "Drop my CV" record in Professional: companies with no opening where they leave a CV, seeing later which CV they sent, and dropping an updated one.
+- New "CV drops" page in the sidebar: one card per company with the newest drop, the CV sent (opens in the viewer), roles, link and contact, earlier drops underneath, a status, "Drop again" (copies the details and asks for the new CV), and a hint after 90 days without an answer. Drops get D tags, can link calendar follow-ups, show in Documents and go to Trash with Restore and Delete forever.
+- Storage format 10 (docs/MIGRATIONS.md). Native checks: cargo test (43 passed), upgrade of a format 9 profile through the UI bridge with a before-v10 snapshot, pages rendered in WebKitGTK at 1846×1006. Browser checks: vitest, `npm run build`.
+
 ## 1.2.1: dialog and trash fixes
 
 - Dialogs no longer collapse in WebKitGTK (`.modalbody` uses `flex: 1 1 auto; min-height: 0`); the Dashboard no longer scrolls into white (chart table wrapped in `.sr-only`, `html` background set).
