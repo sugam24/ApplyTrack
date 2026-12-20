@@ -52,28 +52,40 @@ pub(super) fn handle(
     s: Session,
     action: &str,
 ) -> Result<Summary> {
+    process(store, control, &s, action, || {
+        let access = oauth::Credentials::load(&s.key)?.access(client, &s.key)?;
+        Ok(Google {
+            client,
+            access,
+            control,
+        })
+    })
+}
+
+fn process<A: Api>(
+    store: &Storage,
+    control: &Control,
+    s: &Session,
+    action: &str,
+    connect: impl FnOnce() -> Result<A>,
+) -> Result<Summary> {
     let (op, key) = action.split_once(':').ok_or(STALE)?;
     let (id, item) = s
         .items
         .iter()
-        .find(|(id, _)| review::fingerprint(&s, id) == key)
+        .find(|(id, _)| review::fingerprint(s, id) == key)
         .ok_or(STALE)?;
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(STALE);
     }
     if op == "Open" {
-        std::process::Command::new("xdg-open")
+        oauth::desktop_opener()
             .arg(format!("https://mail.google.com/mail/u/0/#all/{id}"))
             .spawn()
             .map_err(|_| "Could not open Gmail.")?;
         return with_db(store, summary);
     }
-    let access = oauth::Credentials::load(&s.key)?.access(client, &s.key)?;
-    let api = Google {
-        client,
-        access,
-        control,
-    };
+    let api = connect()?;
     if !sync::profile(&api)?.0.eq_ignore_ascii_case(&s.email) {
         return Err(STALE);
     }
@@ -137,7 +149,7 @@ pub(super) fn handle(
     let body = read(&api, &m, &policy, op == "Read")?;
     with_db(store, |db| {
         let mut latest = check(db)?;
-        let mut proposal = review::suggest(db, &s, &m, &body).map_err(|_| DB)?;
+        let mut proposal = review::suggest(db, s, &m, &body).map_err(|_| DB)?;
         if body.is_empty() {
             proposal.reason.push_str(" Subject only.");
             proposal.strong = false;
@@ -220,3 +232,7 @@ mod tests {
         assert_eq!(api.0.get(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "workflow_test.rs"]
+mod workflow_test;

@@ -89,3 +89,62 @@ it("inspects a pending sender and only reads after explicit permission", async (
     { action: "Read:sample" },
   ]);
 });
+
+it("links a TechNova confirmation only after approval, then permits undo", async () => {
+  const commit = vi.fn().mockResolvedValue(true);
+  const choice = { key: "confirmation", target: "role", event: "Confirmation" };
+  const date = "2026-01-03";
+  const entry = { date, key: choice.key, review: true, proposal: null };
+  const empty = {
+    ...connected,
+    allowed: 0,
+    review: 0,
+    excluded: 2,
+    entries: [],
+    imported: [],
+  };
+  const pending = { ...empty, review: 1, entries: [entry] };
+  call
+    .mockResolvedValueOnce(empty)
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...pending, sender: "hiring@portal.test" })
+    .mockResolvedValueOnce({
+      ...pending,
+      entries: [
+        {
+          ...entry,
+          proposal: { ...choice, strong: true, reason: "Company and job ID" },
+        },
+      ],
+    })
+    .mockResolvedValueOnce({ ...empty, imported: [{ ...choice, date }] })
+    .mockResolvedValueOnce(empty);
+  function Review() {
+    const mail = useGmail(true);
+    return (
+      <Gmail
+        mail={mail}
+        privacy={() => {}}
+        targets={new Map([["role", "TechNova Solutions · Software Engineer"]])}
+        commit={commit}
+      />
+    );
+  }
+  render(<Review />);
+  fireEvent.click(await screen.findByText("Sync now"));
+  fireEvent.click(await screen.findByText("Inspect sender"));
+  fireEvent.click(await screen.findByText("Read once"));
+  const approve = await screen.findByText("Approve import");
+  expect((screen.getByLabelText(/Link to/) as HTMLSelectElement).value).toBe(
+    "role",
+  );
+  expect(commit).not.toHaveBeenCalled();
+  fireEvent.click(approve);
+  fireEvent.click(await screen.findByText("Imported events (1)"));
+  expect(commit).toHaveBeenCalledWith(choice);
+  fireEvent.click(screen.getByText("Undo"));
+  await waitFor(() => expect(screen.queryByText("Undo")).toBeNull());
+  expect(commit).toHaveBeenLastCalledWith(
+    expect.objectContaining({ ...choice, event: "Undo" }),
+  );
+});

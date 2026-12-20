@@ -184,7 +184,10 @@ fn full(api: &impl Api, q: String, ids: &mut BTreeSet<String>) -> Result<()> {
     loop {
         let mut params = vec![
             ("q", q.clone()),
-            ("fields", "nextPageToken,messages(id)".into()),
+            (
+                "fields",
+                "nextPageToken,resultSizeEstimate,messages(id)".into(),
+            ),
             ("maxResults", "500".into()),
         ];
         if let Some(t) = token {
@@ -394,6 +397,38 @@ mod tests {
     }
     fn run(api: &Mock, s: &Session) -> Result<Session> {
         scan(api, s, &Policy::default(), &Control::default(), |_| Ok(()))
+    }
+    #[test]
+    fn empty_mailbox_can_commit_and_resume_without_fetching_any_message() {
+        struct Empty;
+        impl Api for Empty {
+            fn get(&self, path: &str, params: Params) -> Result<Option<Value>> {
+                match path {
+                    "messages" => {
+                        assert!(params
+                            .iter()
+                            .any(|(k, v)| *k == "fields" && v.contains("resultSizeEstimate")));
+                        super::super::empty_page(path)
+                    }
+                    "history" => Ok(Some(json!({"historyId":"31"}))),
+                    "profile" | "labels" => api(true, false).get(path, params),
+                    _ => panic!("unexpected message request"),
+                }
+            }
+        }
+        let poll = |s: &Session| {
+            scan(&Empty, s, &Policy::default(), &Control::default(), |_| {
+                Ok(())
+            })
+            .unwrap()
+        };
+        let first = poll(&Session::new("sample@example.test".into()));
+        assert!(first.last.is_some() && first.items.is_empty());
+        assert_eq!(first.checkpoint.as_deref(), Some("30"));
+        assert_eq!(poll(&first).checkpoint.as_deref(), Some("31"));
+        for path in ["history", "profile", "labels", "messages/a"] {
+            assert!(super::super::empty_page(path).is_err());
+        }
     }
     #[test]
     fn pagination_exclusions_and_expired_checkpoint() {

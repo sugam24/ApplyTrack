@@ -156,10 +156,37 @@ fn callback(line: &str, state: &str) -> Option<Result<String>> {
         },
     )
 }
-fn wait(listener: &TcpListener, state: &str, control: &Control) -> Result<String> {
+pub(super) fn desktop_opener() -> Command {
+    let mut command = Command::new("/usr/bin/xdg-open");
+    for kind in ["CONFIG", "DATA", "CACHE"] {
+        let original = format!("APPLYTRACK_DESKTOP_{kind}");
+        if let Some(path) = std::env::var_os(&original) {
+            command
+                .env(format!("XDG_{kind}_HOME"), path)
+                .env_remove(original);
+        }
+    }
+    command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+const BROWSER_ERROR: &str =
+    "Could not open the sign-in page. Check your default HTTPS browser and try again.";
+
+fn wait(
+    listener: &TcpListener,
+    state: &str,
+    control: &Control,
+    failed: &std::sync::atomic::AtomicBool,
+) -> Result<String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(180) {
         control.check()?;
+        if failed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(BROWSER_ERROR);
+        }
         let Ok((mut stream, _)) = listener.accept() else {
             std::thread::sleep(Duration::from_millis(100));
             continue;
@@ -208,14 +235,18 @@ pub fn connect(client: &Client, control: &Control) -> Result<(Credentials, Strin
     let state = nonce();
     let verifier = nonce();
     let url = authorization(&redirect, &app.client_id, &state, &verifier);
-    let mut browser = Command::new("/usr/bin/xdg-open")
+    let mut browser = desktop_opener()
         .arg(url.as_str())
         .spawn()
         .map_err(|_| "Could not open system browser.")?;
+    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal = failed.clone();
     std::thread::spawn(move || {
-        let _ = browser.wait();
+        if !browser.wait().is_ok_and(|status| status.success()) {
+            signal.store(true, std::sync::atomic::Ordering::Release);
+        }
     });
-    let code = wait(&listener, &state, control)?;
+    let code = wait(&listener, &state, control, &failed)?;
     drop(listener);
     control.check()?;
     let token = exchange(
@@ -284,6 +315,10 @@ fn isolated_signin() {
     );
     let socket = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        wait(&socket, "test", &Control::default(), &true.into()),
+        Err(BROWSER_ERROR)
+    );
     let addr = socket.local_addr().unwrap();
     let browser = std::thread::spawn(move || {
         let mut s = std::net::TcpStream::connect(addr).unwrap();
@@ -294,7 +329,7 @@ fn isolated_signin() {
         assert!(response.contains("200 OK") && !response.contains("synthetic"));
     });
     assert_eq!(
-        wait(&socket, "test", &Control::default()).unwrap(),
+        wait(&socket, "test", &Control::default(), &false.into()).unwrap(),
         "synthetic"
     );
     browser.join().unwrap();

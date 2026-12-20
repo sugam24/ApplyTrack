@@ -150,6 +150,15 @@ struct Google<'a> {
     access: String,
     control: &'a Control,
 }
+// An empty partial response to messages.list can have no JSON at all.
+// Other endpoints require data, particularly historyId for checkpoint advancement.
+fn empty_page(path: &str) -> Result<Option<serde_json::Value>> {
+    if path == "messages" {
+        Ok(Some(serde_json::json!({"messages":[]})))
+    } else {
+        Err(sync::INVALID)
+    }
+}
 impl Api for Google<'_> {
     fn get(&self, path: &str, params: sync::Params) -> Result<Option<serde_json::Value>> {
         let url = format!("https://gmail.googleapis.com/gmail/v1/users/me/{path}");
@@ -168,7 +177,19 @@ impl Api for Google<'_> {
                     401 => return Err("Authorization failed. Reconnect your test account."),
                     403 => return Err("Gmail denied the request. Check API access and quota."),
                     429 | 500..=599 => (),
-                    _ => return Err("Gmail rejected the request. Check your settings."),
+                    204 => return empty_page(path),
+                    400 => {
+                        return Err(match path {
+                            "messages" => "Gmail could not process the message search (HTTP 400).",
+                            "labels" => "Gmail could not process the label request (HTTP 400).",
+                            "history" => "Gmail could not process the history request (HTTP 400).",
+                            "profile" => "Gmail could not process the profile request (HTTP 400).",
+                            _ => {
+                                "Gmail could not process the individual message request (HTTP 400)."
+                            }
+                        })
+                    }
+                    _ => return Err("Unexpected Gmail response. Retry the operation."),
                 }
             }
             if attempt < 2 {

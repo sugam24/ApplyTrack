@@ -1265,3 +1265,9 @@ pub async fn export_csv(csv: String) -> std::result::Result<(), String> {
     .map_err(|_| "Export interrupted")?
     .map_err(|_| "Export cancelled or failed. Choose a new .csv filename.".into())
 }
+
+#[cfg(test)]
+pub(crate) fn synthetic_workspace(root: &Path) -> Result<Storage> {
+    let store = Store::open(root.to_owned(), |_| Ok("synthetic-fixture-only".into()))?;
+    Ok(Storage(Mutex::new(Some(store))))
+}

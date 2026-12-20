@@ -84,3 +84,19 @@ Fixed undo so that an imported submission date survives a later manual stage cha
 - Native. Cargo check and 28 standard Rust tests passed. Four isolated cases passed separately covering disposable keyring, synthetic loopback sign-in, private notification and viewer receivers, and packaged upgrade and recovery. The notification receiver observed one generic notification across two submissions. Preview cleanup removed the temporary synthetic file.
 - Packaging. Prepared amd64 deb, apt simulation, isolated package startup, scratch dpkg install and purge, GTK desktop launcher, profile creation, 0.6.0 upgrade, restart and encrypted snapshot recovery passed. The private desktop portal reported a FUSE mount failure. This does not establish normal host portal behavior.
 - Pending. See [release checks](RELEASE.md) for live Gmail verification, interactive accessibility, native dialogs, document viewing and notification display. No stable tag yet.
+
+## Release candidate browser handoff
+
+The test profile's isolated XDG settings selected Firefox for HTTPS while the normal desktop selected Brave. The launcher now passes the original desktop directories to Rust for external browser launches only. ApplyTrack keeps the isolated workspace. Sign-in now reports an unsuccessful opener exit during the callback wait instead of silently waiting for the full timeout. All 28 standard Rust tests and both private keyring and loopback checks passed, including a simulated browser failure. Actual Google consent still requires an interactive retry. No frontend source changes.
+
+## Live Gmail empty search
+
+The connected test profile reproduced HTTP 204 on messages.list. The app had treated this successful empty response as rejection. Request resultSizeEstimate alongside IDs and pagination, accept no content only for the message list, and keep required profile, label, history and individual message data mandatory. HTTP 400 errors now identify the operation without server payloads or identifiers.
+
+A user-approved metadata-only diagnostic against the dedicated test profile succeeded after the fix. It did not save the scan or advance the checkpoint. Temporary diagnostic code was removed. Confirm the saved timestamp and repeated sync in the updated desktop app before testing matching mail.
+
+## Automated Gmail acceptance workflow
+
+The user confirmed a successful live first sync with a timestamp and zero counters after the empty-page fix. For the nonempty case the Rust workflow test uses a synthetic provider and a disposable SQLCipher database. No live mail or login keyring is involved. The TechNova scenario exercises one pending confirmation, a bank message and an OTP in the same thread. It verifies sender inspection, refusal of unapproved batch reads, a protected label added after discovery, exactly one approved plain-text request, company and reference matching, approval, encrypted reopen, offline retry, five replays and undo without reimport.
+
+Native checks passed with 30 standard Rust tests. Frontend simulation passed with 26 tests including the approval and undo interaction using a mocked bridge. Live nonempty Gmail responses and Google-side revocation remain unverified. No test messages were sent and the user's connection was left intact.
