@@ -1,3 +1,4 @@
+import { FileUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -70,11 +71,13 @@ export default function Csv({
       <button className="primary" disabled={!jobs.length || busy} onClick={download}>
         Export {jobs.length} {jobs.length === 1 ? "job" : "jobs"} as CSV
       </button>
-      <h2>Import jobs</h2>
+      <h2 className="gap">Import jobs</h2>
       <p>
         Choose a UTF-8 CSV up to 5 MB. Blank statuses default to Saved. Dates
         use YYYY-MM-DD.
       </p>
+      <label className="button">
+        <FileUp /> Choose a CSV file
       <input
         type="file"
         aria-label="Choose CSV"
@@ -96,6 +99,7 @@ export default function Csv({
           }
         }}
       />
+      </label>
       {note && <p role="status">{note}</p>}
       {file && (
         <>

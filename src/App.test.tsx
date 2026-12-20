@@ -268,7 +268,7 @@ it("links professors and a university to a program, keeps papers and an SOP, and
 it("completes, reopens and deletes a task and switches calendar views", async () => {
   render(<App />);
   nav("Calendar");
-  fireEvent.click(screen.getByText("Add task, interview or deadline"));
+  fireEvent.click(screen.getByText("Add to calendar"));
   const form = dialog("New item");
   fill("Title", "Prepare transcript", form);
   fill("Notes", "Certified copy", form);

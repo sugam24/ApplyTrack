@@ -282,8 +282,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
               <tr>
                 <th>Tag</th>
                 <th>{sub === "PhD" ? "Program" : sub === "Scholarship" ? "Award" : "Professor"}</th>
-                <th>{sub === "Scholarship" ? "Sponsor" : "University"}</th>
-                <th>Country</th>
+                <th>{sub === "Scholarship" ? "Sponsor and country" : "University and country"}</th>
                 <th>Status</th>
                 <th>{sub === "Professor" ? "Last contact" : "Deadline"}</th>
                 <th>{sub === "Professor" ? "Funding" : "Sent"}</th>
@@ -309,8 +308,8 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
                     </td>
                     <td>
                       {a.kind === "Scholarship" ? f.Sponsor || uni?.name || "—" : uni?.name || "—"}
+                      <small>{countryOf(a, byId) || "Country not set"}</small>
                     </td>
-                    <td className="nowrap">{countryOf(a, byId) || "—"}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <StatusSelect
                         kind={a.kind}
@@ -443,8 +442,8 @@ export function Universities({ query }: { query: string }) {
             </header>
             {u.body.fields.Website && <LinkOut url={u.body.fields.Website} />}
             <div className="orgstats">
-              <span><b>{programs.length}</b> programs</span>
-              <span><b>{profs.length}</b> professors</span>
+              <span><b>{programs.length}</b> {programs.length === 1 ? "program" : "programs"}</span>
+              <span><b>{profs.length}</b> {profs.length === 1 ? "professor" : "professors"}</span>
             </div>
             {programs.length > 0 && (
               <div className="mini">

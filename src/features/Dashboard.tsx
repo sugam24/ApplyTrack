@@ -47,7 +47,7 @@ export default function Dashboard({
     (showP ? live.filter((j) => quietDays(j, now)).length : 0) +
     (showA ? acad.filter((a) => academicQuiet(a, now)).length : 0);
   const interviewsAhead = subset(events, "Interview").filter(
-    (e) => e.state !== "Overdue" && (track === "all" || !e.target || app.trackOf(e.target) === track),
+    (e) => e.state !== "Overdue" && (track === "all" || (!!e.target && app.trackOf(e.target) === track)),
   ).length;
   const go = (g: string) => app.go("Applications", { group: g });
 

@@ -704,6 +704,22 @@ export default function Planner({
   const [creating, create] = useState<Task | null>(null);
   const [focused, focus] = useState("");
   const [jump, setJump] = useState(false);
+  const jumpRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!jump) return;
+    const out = (e: globalThis.Event) => {
+      if (!(e.target instanceof Node && jumpRef.current?.contains(e.target))) setJump(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setJump(false);
+    };
+    document.addEventListener("mousedown", out, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("mousedown", out, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [jump]);
   const inTrack = events.filter((e) => track === "all" || !e.target || trackOf(e.target) === track || !trackOf(e.target));
   const shown = subset(inTrack, filter);
   const date = Temporal.PlainDate.from(cursor);
@@ -752,7 +768,7 @@ export default function Planner({
     <div className="planner">
       <aside className="calside">
         <button id="add-record" className="primary wide" disabled={busy} onClick={() => add(view === "Day" ? cursor : today)}>
-          <Plus /> Add task, interview or deadline
+          <Plus /> Add to calendar
         </button>
         <MonthPicker key={cursor.slice(0, 7)} value={cursor} onPick={pickDay} marks={(d) => counts.get(d) ?? 0} />
         <h4>Show</h4>
@@ -792,7 +808,7 @@ export default function Planner({
               <ChevronRight />
             </button>
             {view !== "Agenda" && (
-              <span className="jumpwrap">
+              <span className="jumpwrap" ref={jumpRef}>
                 <button className="caltitle" aria-label={"Jump to a date, now showing " + title} onClick={() => setJump(!jump)}>
                   <CalendarDays /> {title}
                 </button>

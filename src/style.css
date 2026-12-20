@@ -435,7 +435,7 @@ main {
 }
 @keyframes fade {
   from {
-    opacity: 0.4;
+    translate: 0 4px;
   }
 }
 
@@ -724,7 +724,6 @@ main {
 }
 @keyframes pop {
   from {
-    opacity: 0;
     transform: translateY(-3px);
   }
 }
@@ -1085,7 +1084,6 @@ dialog[open] {
 }
 @keyframes rise {
   from {
-    opacity: 0;
     translate: 0 8px;
   }
 }
@@ -1106,7 +1104,6 @@ dialog.side[open] {
 @keyframes slide {
   from {
     translate: 30px 0;
-    opacity: 0.4;
   }
 }
 dialog::backdrop {
@@ -1125,6 +1122,13 @@ dialog::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.modalfoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
 }
 .modalbody {
   flex: 1;
@@ -1666,7 +1670,7 @@ table.records {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -1683,6 +1687,7 @@ table.records {
   box-shadow: var(--shadow);
   text-align: left;
   white-space: normal;
+  justify-content: flex-start;
 }
 .tile small,
 .kpi small {
@@ -2845,11 +2850,16 @@ table.records {
     grid-template-columns: minmax(0, 1fr);
   }
   .planner {
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@media (max-width: 900px) {
+  .planner {
     grid-template-columns: minmax(0, 1fr);
   }
   .calside {
     position: static;
-    grid-template-columns: 1fr;
   }
 }
 @media (max-width: 760px) {
@@ -2873,5 +2883,116 @@ table.records {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* review fixes */
+kbd {
+  white-space: nowrap;
+}
+.records .cellmain b,
+.records td:has(> .tagchip) {
+  white-space: nowrap;
+}
+.records .date {
+  white-space: nowrap;
+}
+body {
+  margin: 0;
+  overflow-x: hidden;
+}
+input::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+.records td,
+.records th {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.seg button[aria-checked="true"] {
+  background: light-dark(#ffffff, #3b3f55);
+  color: var(--ink);
+}
+.calside {
+  min-width: 0;
+}
+.calside > * {
+  min-width: 0;
+}
+.calside button.primary {
+  white-space: normal;
+  text-align: center;
+}
+.calbuttons button {
+  padding: 8px 6px;
+}
+.calendar .chip {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.3;
+}
+.calendar .chip {
+  max-height: calc(2.6em + 6px);
+}
+.dayhead {
+  white-space: normal;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.weekhead,
+.allday,
+.hours {
+  scrollbar-gutter: stable;
+}
+.weekhead,
+.allday {
+  overflow-y: hidden;
+}
+.modalbody > h3,
+.modalbody section > h3 {
+  margin: 16px 0 4px;
+}
+.csv h2.gap {
+  margin-top: 26px;
+}
+label.button {
+  display: inline-flex;
+  position: relative;
+}
+.csv label.button {
+  flex-direction: row;
+  color: var(--ink);
+  font-size: 0.93em;
+  margin: 0;
+}
+.gmail label:has(> input[type="checkbox"]),
+.privacy label:has(> input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 14px;
+}
+.gmail label > input[type="checkbox"],
+.privacy label > input[type="checkbox"] {
+  align-self: center;
+}
+.gmail button + button,
+.privacy button + button {
+  margin-left: 8px;
+}
+.gmail .inline button + button,
+.privacy footer button + button {
+  margin-left: 0;
+}
+.field > .seg {
+  align-self: flex-start;
+}
+@media (max-width: 1400px) {
+  .records .updated {
+    display: none;
   }
 }

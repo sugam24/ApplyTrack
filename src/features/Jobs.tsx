@@ -119,7 +119,7 @@ export default function JobsPage({ preset }: { preset: Preset }) {
     localStorage.setItem("jobSort", JSON.stringify(next));
   }
   const head = (key: string, label: string) => (
-    <th aria-sort={sort.key === key ? (sort.up ? "ascending" : "descending") : undefined}>
+    <th className={key === "updated" ? "updated" : undefined} aria-sort={sort.key === key ? (sort.up ? "ascending" : "descending") : undefined}>
       <button type="button" className="sorter" onClick={() => sortBy(key)}>
         {label}
         {sort.key === key && (sort.up ? <ArrowUp /> : <ArrowDown />)}
@@ -272,7 +272,7 @@ export default function JobsPage({ preset }: { preset: Preset }) {
                       {quiet > 0 && <small className="warn">No change for {quiet} days</small>}
                     </td>
                     <td className="nowrap">{j.date ? niceDate(j.date) : "—"}</td>
-                    <td className="nowrap muted">{lastUpdate(j) ? niceDate(lastUpdate(j)) : "—"}</td>
+                    <td className="nowrap muted updated">{lastUpdate(j) ? niceDate(lastUpdate(j)) : "—"}</td>
                     <td className="actions" onClick={(e) => e.stopPropagation()}>
                       <Menu
                         label={"Actions for " + j.company + " · " + j.title}

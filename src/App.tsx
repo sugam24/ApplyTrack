@@ -35,7 +35,7 @@ import Csv from "./features/Csv";
 import Dashboard from "./features/Dashboard";
 import JobsPage, { JobForm, JobPanel } from "./features/Jobs";
 import { Organizations, SettingsPage, TrashPage } from "./features/Pages";
-import { academicTag, jobTag, type Track, type TrackView } from "./features/status";
+import { academicTag, groupOf, jobTag, type Track, type TrackView } from "./features/status";
 import {
   AppContext,
   PageHeader,
@@ -94,7 +94,7 @@ export default function App() {
     return () => query.removeEventListener("change", change);
   }, []);
   const compact = small || narrow;
-  const [intro, welcome] = useState(localStorage.getItem("intro") !== "hidden");
+  const [intro, welcome] = useState(localStorage.getItem("intro") === "show");
   const [large, enlarge] = useState(localStorage.getItem("large") === "yes");
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "System");
   const [track, setTrackState] = useState<TrackView>(() => (localStorage.getItem("track") as TrackView) || "all");
@@ -325,6 +325,15 @@ export default function App() {
   const [academicForm, setAcademicForm] = useState<Academic | null>(null);
   async function saveAcademic(record: Academic, files?: FileChanges) {
     const before = academics.find((a) => a.id === record.id);
+    // Moving a program or scholarship past the planning stage records the day it
+    // was sent, so Insights can count it without asking for the date.
+    if (
+      (record.kind === "PhD" || record.kind === "Scholarship") &&
+      !record.body.fields["Submitted on"] &&
+      groupOf(record.kind, record.status) !== "Planned" &&
+      (!before || groupOf(before.kind, before.status) === "Planned")
+    )
+      record = { ...record, body: { ...record.body, fields: { ...record.body.fields, "Submitted on": todayIso() } } };
     if (before && before.status !== record.status) offerInterview(record.id, record.status, record.name);
     if (native) {
       if (!(await run({ kind: "Academic", record }))) return false;
