@@ -4,6 +4,8 @@ mod gmail;
 mod organizer;
 mod privacy;
 mod storage;
+#[cfg(test)]
+mod bridge;
 #[derive(serde::Serialize)]
 struct AppInfo {
     version: &'static str,
@@ -73,6 +75,7 @@ fn main() {
             privacy::simulate_privacy,
             storage::privacy_rules,
             storage::export_csv,
+            storage::document_file,
             desktop::background_mode,
             desktop::export_calendar
         ])

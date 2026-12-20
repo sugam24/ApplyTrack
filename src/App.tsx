@@ -30,14 +30,24 @@ import {
   type Draft,
   type Job,
 } from "./features/jobs";
-import Academics, { type Academic } from "./features/Academics";
+import Academics, {
+  type Academic,
+  type FileChanges,
+} from "./features/Academics";
 import Planner, {
   TodayList,
   TaskForm,
   blank,
   type Op,
 } from "./features/Planner";
-import Vault, { type Doc } from "./features/Vault";
+import Vault, { encode, guessKind, type Doc } from "./features/Vault";
+import Viewer from "./features/Viewer";
+import Attach, {
+  choiceValue,
+  describe,
+  parseChoice,
+  type Choice,
+} from "./features/Attach";
 import {
   initial,
   schedule,
@@ -88,6 +98,18 @@ export default function App() {
   const [small, collapse] = useState(
     localStorage.getItem("sidebar") === "compact",
   );
+  // A narrow window gets the icon-only sidebar so pages keep their room.
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia?.("(max-width: 1000px)").matches ?? false,
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 1000px)");
+    if (!query) return;
+    const change = () => setNarrow(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  const compact = small || narrow;
   const [intro, welcome] = useState(localStorage.getItem("intro") !== "hidden");
   const [large, enlarge] = useState(localStorage.getItem("large") === "yes");
   const [focusRecord, focusAcademic] = useState<Academic>();
@@ -127,11 +149,34 @@ export default function App() {
   const [runtime, setRuntime] = useState("Browser preview");
   const native = isTauri();
   const [academics, setAcademics] = useState<Academic[]>([]);
-  async function saveAcademic(record: Academic) {
+  async function saveAcademic(record: Academic, files?: FileChanges) {
     const before = academics.find((a) => a.id === record.id);
     if (before?.status !== record.status)
       offerInterview(record.id, record.status, record.name);
-    if (native) return run({ kind: "Academic", record });
+    if (native) {
+      if (!(await run({ kind: "Academic", record }))) return false;
+      for (const file of files?.upload ?? [])
+        if (
+          !(await run({
+            kind: "Document",
+            filename: file.name,
+            category: guessKind(file.name) || "Other",
+            encoded: await encode(file),
+            targets: [record.id],
+          }))
+        )
+          return false;
+      for (const digest of [...(files?.attach ?? []), ...(files?.detach ?? [])]) {
+        const doc = docs.find((d) => d.digest === digest);
+        if (!doc) continue;
+        const others = doc.links.filter((id) => id !== record.id);
+        const targets = files?.attach.includes(digest)
+          ? [...others, record.id]
+          : others;
+        if (!(await run({ kind: "Link", digest, targets }))) return false;
+      }
+      return true;
+    }
     setAcademics((prev) =>
       prev.some((a) => a.id === record.id)
         ? prev.map((a) => (a.id === record.id ? record : a))
@@ -143,6 +188,9 @@ export default function App() {
   const [verified, lastBackup] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan>(initial);
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [folder, setFolder] = useState("");
+  const [viewing, view] = useState<Doc>();
+  const attachments = useRef<Record<string, Choice>>({});
   const [agenda, setAgenda] = useState("");
   const [now, tick] = useState(() => new Date());
   const targets = new Map<string, string>();
@@ -255,13 +303,16 @@ export default function App() {
   const [ready, setReady] = useState(!native);
   const mail = useGmail(native && ready);
   const [busy, setBusy] = useState(false);
+  const [prompting, setPrompting] = useState(false);
   const [notice, message] = useState("");
   const jobs = records.filter((j) => j.deleted === (page === "Trash"));
   const pending = useRef(false);
+  const latest = useRef<Job[]>([]);
   async function run(action: { kind: string; [key: string]: unknown }) {
     if (pending.current) return false;
     pending.current = true;
     setBusy(true);
+    setPrompting(["Export", "Import", "LocalRestore"].includes(action.kind));
     message("");
     try {
       const data = await invoke<{
@@ -269,9 +320,12 @@ export default function App() {
         academics: Academic[];
         plan: Plan;
         documents: Doc[];
+        folder: string;
         verified: string | null;
       }>("records", { action });
+      setFolder(data.folder);
       setRecords(data.jobs);
+      latest.current = data.jobs;
       setPlan(data.plan);
       lastBackup(data.verified);
       setDocs(data.documents);
@@ -280,7 +334,7 @@ export default function App() {
       if (["Import", "LocalRestore"].includes(action.kind))
         void mail.run("Status");
       if (action.kind === "Export")
-        message("Encrypted backup verified and saved.");
+        message("Backup copy checked and saved.");
       if (["Import", "LocalRestore"].includes(action.kind))
         message(
           "Backup restored. Your previous records are in local snapshots.",
@@ -296,6 +350,7 @@ export default function App() {
     } finally {
       pending.current = false;
       setBusy(false);
+      setPrompting(false);
     }
   }
   useEffect(() => {
@@ -341,21 +396,32 @@ export default function App() {
   const [formError, report] = useState("");
   const [company, choose] = useState("");
   const [formKey, reset] = useState(0);
+  const [formStatus, setFormStatus] = useState("Applied");
   function openJob(job?: Job) {
     edit(job);
+    setFormStatus(job?.status ?? "Applied");
+    attachments.current = {
+      cv: parseChoice(job?.details.cv),
+      cover: parseChoice(job?.details.cover),
+    };
     suggest("");
     warn("");
     report("");
     reset((n) => n + 1);
     dialog.current?.showModal();
   }
-  async function save(drafts: Draft[], id?: string, batch = false) {
+  async function save(
+    drafts: Draft[],
+    id?: string,
+    batch = false,
+    uploads: { field: string; filename: string; encoded: string }[] = [],
+  ) {
     if (native) {
       if (
         !(await run(
           batch
             ? { kind: "Batch", drafts }
-            : { kind: "Save", draft: drafts[0], id: id ?? null },
+            : { kind: "Save", draft: drafts[0], id: id ?? null, uploads },
         ))
       )
         return false;
@@ -372,17 +438,16 @@ export default function App() {
         ),
       );
     } else {
-      setRecords([
-        ...drafts
-          .map((d) => ({
-            ...d,
-            id: crypto.randomUUID(),
-            deleted: false,
-            history: ["Added · " + d.status],
-          }))
-          .reverse(),
-        ...records,
-      ]);
+      const added = drafts
+        .map((d) => ({
+          ...d,
+          id: crypto.randomUUID(),
+          deleted: false,
+          history: ["Added · " + d.status],
+        }))
+        .reverse();
+      latest.current = [...added, ...records];
+      setRecords(latest.current);
     }
     navigate("Jobs");
     return true;
@@ -521,10 +586,10 @@ export default function App() {
       <a className="skip" href="#page-heading">
         Skip to content
       </a>
-      <aside className={small ? "compact" : ""}>
+      <aside className={compact ? "compact" : ""}>
         <strong>
           <Check className="logo" />
-          {!small && "ApplyTrack"}
+          {!compact && "ApplyTrack"}
         </strong>
         {sections.map(([section, names]) => (
           <div
@@ -533,7 +598,7 @@ export default function App() {
             role="group"
             aria-label={section}
           >
-            {!small && <small>{section}</small>}
+            {!compact && <small>{section}</small>}
             {(names as Page[]).map((name) => {
               const Icon = pages[name];
               return (
@@ -545,7 +610,7 @@ export default function App() {
                   onClick={() => navigate(name)}
                 >
                   <Icon />
-                  {!small && name}
+                  {!compact && name}
                 </button>
               );
             })}
@@ -560,7 +625,7 @@ export default function App() {
           }}
         >
           <PanelLeft />
-          {!small && "Collapse"}
+          {!compact && "Collapse"}
         </button>
       </aside>
       <main>
@@ -568,9 +633,7 @@ export default function App() {
           <h1 id="page-heading" tabIndex={-1}>
             {page}
           </h1>
-          {!["Academics", "Calendar", "Documents", "Privacy", "Gmail"].includes(
-            page,
-          ) && (
+          {["Overview", "Jobs", "Companies"].includes(page) && (
             <button
               id="add-job"
               disabled={!ready || busy}
@@ -581,14 +644,16 @@ export default function App() {
             </button>
           )}
         </header>
-        <p>
+        <p className="where" hidden={native && ready && page === "Documents"}>
           {native
             ? ready
-              ? "Encrypted on this device"
-              : "Opening encrypted storage"
+              ? "Saved on this computer" + (folder ? " in " + folder : "")
+              : "Opening your records…"
             : "Practice mode · Records disappear when you reload or close the browser."}
         </p>
-        {busy && <p role="status">Working… Check for a desktop prompt.</p>}
+        {prompting && (
+          <p role="status">Waiting for the file window… it may be behind ApplyTrack.</p>
+        )}
         {notice && <p role="status">{notice}</p>}
         {!ready && !busy && (
           <button onClick={() => run({ kind: "Load" })}>Retry unlock</button>
@@ -641,22 +706,32 @@ export default function App() {
           />
         ) : page === "Documents" ? (
           native ? (
-            <Vault docs={docs} busy={busy} run={run} targets={targets} />
+            <Vault
+              docs={docs}
+              busy={busy}
+              run={run}
+              targets={targets}
+              folder={folder}
+              view={view}
+            />
           ) : (
             <section className="pad">
-              Open the desktop app to store encrypted documents.
+              Open the desktop app to keep documents.
             </section>
           )
         ) : page === "Academics" ? (
           <Academics
             focusRecord={focusRecord}
             entries={academics}
+            docs={native ? docs : undefined}
+            view={view}
             save={saveAcademic}
             busy={busy}
             notice={notice}
           />
         ) : page === "CSV" ? (
           <Csv
+            fileName={(v) => describe(v, docs)}
             jobs={jobs}
             busy={busy}
             save={(rows) => save(rows, undefined, true)}
@@ -721,7 +796,7 @@ export default function App() {
               </select>
             </label>
             <p>
-              {runtime} · {mail.label}
+              ApplyTrack {runtime.replace(/^.*v/, "")} · {mail.label}
             </p>
             <label className="inline">
               <input
@@ -751,34 +826,53 @@ export default function App() {
             </p>
             {native && (
               <>
-                <h2>Backups and recovery</h2>
+                <h2>Your data</h2>
                 <p>
-                  Export privacy rules, documents, tasks, academic records,
-                  jobs, trash and history to a new file on another drive. Choose
-                  a unique recovery passphrase of at least 12 characters and
-                  store it separately. Losing it makes that export unreadable.
+                  Everything lives in <code>{folder}</code>: your documents,
+                  your records (a normal SQLite file in Data) and daily copies
+                  in Backups. Uninstalling ApplyTrack never touches this
+                  folder. Copy it to another drive or cloud folder to keep a
+                  second copy.
+                </p>
+                <button
+                  onClick={() =>
+                    invoke("document_file", {
+                      digest: null,
+                      action: "folder",
+                    }).catch((e) => message(String(e)))
+                  }
+                >
+                  Open ApplyTrack folder
+                </button>
+                <p>
+                  {verified
+                    ? "Last automatic copy · " + verified + " UTC"
+                    : "No automatic copy yet. One is made each day you use ApplyTrack."}
                 </p>
                 <button
                   disabled={busy}
                   className="primary"
                   onClick={() => run({ kind: "Export" })}
                 >
-                  Export encrypted backup
+                  Save a backup copy…
                 </button>
+                <h3>Restore</h3>
                 <p>
-                  Restoring replaces all records and disconnects Gmail locally
-                  after confirmation. Local snapshots need this profile’s
-                  original key.
+                  Restoring replaces all current records with the copy you
+                  choose. Your current records are saved to Backups first, and
+                  Gmail disconnects until you reconnect it.
                 </p>
-                <button disabled={busy} onClick={() => run({ kind: "Import" })}>
-                  Restore portable backup
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => run({ kind: "LocalRestore" })}
-                >
-                  Restore local snapshot
-                </button>
+                <div className="inline">
+                  <button
+                    disabled={busy}
+                    onClick={() => run({ kind: "LocalRestore" })}
+                  >
+                    Restore a daily copy…
+                  </button>
+                  <button disabled={busy} onClick={() => run({ kind: "Import" })}>
+                    Restore from a backup file…
+                  </button>
+                </div>
               </>
             )}
           </section>
@@ -792,16 +886,16 @@ export default function App() {
                 </header>
                 <p>
                   {native
-                    ? "Start with a fictional record. Set up recovery before entering real information. Gmail is optional."
-                    : "This preview is temporary. Use sample records and launch the desktop app for encrypted storage."}
+                    ? "Everything is saved in your ApplyTrack folder in Documents. Add a job, attach your CV and set a follow-up. Gmail is optional."
+                    : "This preview is temporary. Use sample records and launch the desktop app to keep them."}
                 </p>
                 <div className="inline">
                   <button onClick={() => openJob()}>1 · Track a role</button>
                   <button onClick={() => navigate("Calendar")}>
                     2 · Set a follow-up
                   </button>
-                  <button onClick={() => navigate("Settings")}>
-                    3 · Review recovery
+                  <button onClick={() => navigate("Documents")}>
+                    3 · Add your CV
                   </button>
                   {native && (
                     <button onClick={() => navigate("Privacy")}>
@@ -827,8 +921,8 @@ export default function App() {
                   {mail.label} ·{" "}
                   {native
                     ? verified
-                      ? "Last verified backup · " + verified + " UTC"
-                      : "No verified backup recorded"
+                      ? "Last automatic copy · " + verified + " UTC"
+                      : "No automatic copy yet"
                     : "Desktop backups unavailable in preview"}
                 </p>
                 {recent.length > 0 && (
@@ -1137,13 +1231,29 @@ export default function App() {
                               <details>
                                 <summary>Details</summary>
                                 {Object.entries(job.details).map(
-                                  ([key, value]) => (
-                                    <p key={key}>
-                                      <b>{fields[key]}</b>
-                                      <br />
-                                      {value}
-                                    </p>
-                                  ),
+                                  ([key, value]) => {
+                                    const doc = value.startsWith("doc:")
+                                      ? docs.find(
+                                          (d) => d.digest === value.slice(4),
+                                        )
+                                      : undefined;
+                                    return (
+                                      <p key={key}>
+                                        <b>{fields[key]}</b>
+                                        <br />
+                                        {doc ? (
+                                          <button
+                                            className="link"
+                                            onClick={() => view(doc)}
+                                          >
+                                            {doc.filename}
+                                          </button>
+                                        ) : (
+                                          describe(value, docs)
+                                        )}
+                                      </p>
+                                    );
+                                  },
                                 )}
                               </details>
                             )}
@@ -1159,7 +1269,15 @@ export default function App() {
                               {docs
                                 .filter((d) => d.links.includes(job.id))
                                 .map((d) => (
-                                  <p key={d.digest}>Document · {d.filename}</p>
+                                  <p key={d.digest}>
+                                    Document ·{" "}
+                                    <button
+                                      className="link"
+                                      onClick={() => view(d)}
+                                    >
+                                      {d.filename}
+                                    </button>
+                                  </p>
                                 ))}
                               {job.history.map((item, i) => (
                                 <p key={i}>{item}</p>
@@ -1192,7 +1310,10 @@ export default function App() {
                           </td>
                           <td>{job.date || "—"}</td>
                           {page === "Jobs" && column && (
-                            <td>{job.details[column] || "—"}</td>
+                            <td>
+                              {describe(job.details[column] || "", docs) ||
+                                "—"}
+                            </td>
                           )}
                           <td>
                             {!job.deleted && (
@@ -1251,6 +1372,14 @@ export default function App() {
           </>
         )}
       </main>
+      {viewing && (
+        <Viewer
+          key={viewing.digest}
+          doc={viewing}
+          onClose={() => view(undefined)}
+          openExternal={(digest) => void run({ kind: "View", digest })}
+        />
+      )}
       {interview && (
         <div className="overlay" role="dialog" aria-label="Schedule interview">
           <section className="pad panel">
@@ -1323,10 +1452,25 @@ export default function App() {
                 : field("date"),
               details: Object.fromEntries(
                 Object.keys(fields)
-                  .filter((k) => field(k))
+                  .filter((k) => !["cv", "cover"].includes(k) && field(k))
                   .map((k) => [k, field(k)]),
               ),
             };
+            const uploads: { field: string; filename: string; encoded: string }[] =
+              [];
+            for (const k of ["cv", "cover"]) {
+              const choice = attachments.current[k] ?? { mode: "none" };
+              if (choice.mode === "file") {
+                if (native)
+                  uploads.push({
+                    field: k,
+                    filename: choice.file.name,
+                    encoded: await encode(choice.file),
+                  });
+                else job.details[k] = choice.file.name;
+              } else if (choiceValue(choice))
+                job.details[k] = choiceValue(choice);
+            }
             const error = validate(job);
             if (error) {
               report(error);
@@ -1341,7 +1485,13 @@ export default function App() {
             }
             const another =
               (e.nativeEvent as SubmitEvent).submitter?.id === "another";
-            if (!(await save([job], editing?.id))) return;
+            if (!(await save([job], editing?.id, false, uploads))) return;
+            if (!editing) {
+              const before = new Set(records.map((j) => j.id));
+              const added = latest.current.find((j) => !before.has(j.id));
+              if (added)
+                offerInterview(added.id, job.status, job.company + " · " + job.title);
+            }
             if (editing && editing.status !== job.status)
               offerInterview(
                 editing.id,
@@ -1349,6 +1499,7 @@ export default function App() {
                 job.company + " · " + job.title,
               );
             if (another) {
+              attachments.current = {};
               reset((n) => n + 1);
               suggest("");
               warn("");
@@ -1392,22 +1543,28 @@ export default function App() {
               pattern=".*\S.*"
             />
           </label>
-          <label>
-            Status
-            <select name="status" defaultValue={editing?.status ?? "Applied"}>
-              {stages.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Applied on (ignored for Saved and Preparing)
-            <input
-              name="date"
-              type="date"
-              defaultValue={editing?.date ?? today()}
-            />
-          </label>
+          <div className="grid">
+            <label>
+              Status
+              <select
+                name="status"
+                defaultValue={editing?.status ?? "Applied"}
+                onChange={(e) => setFormStatus(e.target.value)}
+              >
+                {stages.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label hidden={["Saved", "Preparing"].includes(formStatus)}>
+              Applied on
+              <input
+                name="date"
+                type="date"
+                defaultValue={editing?.date || today()}
+              />
+            </label>
+          </div>
           <datalist id="known-companies">
             {[...companies.values()].map((roles) => (
               <option key={roles[0].id} value={roles[0].company} />
@@ -1421,13 +1578,38 @@ export default function App() {
               </label>
             ))}
           </div>
+          <div className="attachments">
+            <Attach
+              field="cv"
+              label="CV sent"
+              category="CV"
+              docs={docs}
+              native={native}
+              initial={editing?.details.cv}
+              allowText={false}
+              view={view}
+              onChange={(c) => (attachments.current.cv = c)}
+            />
+            <Attach
+              field="cover"
+              label="Cover letter"
+              category="Cover letter"
+              docs={docs}
+              native={native}
+              initial={editing?.details.cover}
+              allowText
+              view={view}
+              onChange={(c) => (attachments.current.cover = c)}
+            />
+          </div>
           <details open={!!editing}>
             <summary>More job details</summary>
             <div className="grid">
               {Object.keys(fields)
                 .slice(2)
+                .filter((k) => !["cv", "cover"].includes(k))
                 .map((k) => (
-                  <label key={k}>
+                  <label key={k} className={["description", "notes"].includes(k) ? "wide" : undefined}>
                     {fields[k]}
                     {["description", "notes"].includes(k) ? (
                       <textarea

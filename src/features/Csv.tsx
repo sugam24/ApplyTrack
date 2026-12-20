@@ -15,7 +15,9 @@ export default function Csv({
   jobs,
   save,
   busy,
+  fileName = (v) => v,
 }: {
+  fileName?: (value: string) => string;
   jobs: Job[];
   save: (rows: Draft[]) => Promise<boolean>;
   busy: boolean;
@@ -28,6 +30,9 @@ export default function Csv({
     const scan = indexJobs(jobs);
     return file.rows.map((row, i) => {
       const draft = mapped(row, file.mapping);
+      // A file reference only means something inside this ApplyTrack folder.
+      for (const k of ["cv", "cover"])
+        if (draft.details[k]?.startsWith("doc:")) delete draft.details[k];
       const error = validate(draft);
       const match = error ? { text: "", duplicate: false } : scan(draft);
       return { draft, error, ...match, line: i + 2 };
@@ -38,7 +43,7 @@ export default function Csv({
   const repeated = indices.length !== new Set(indices).size;
   async function download() {
     try {
-      const csv = writeCsv(jobs);
+      const csv = writeCsv(jobs, fileName);
       if (isTauri()) await invoke("export_csv", { csv });
       else {
         const link = document.createElement("a");
@@ -58,11 +63,10 @@ export default function Csv({
     <section className="csv">
       <h2>Export jobs</h2>
       <p>
-        CSV files are unencrypted. The export includes all active jobs and their
-        details, excluding history and trash. Formula-like values receive a
-        leading apostrophe for spreadsheet safety.
+        Saves all active jobs and their details as a spreadsheet file (not
+        history or trash). Attached CVs and letters are listed by file name.
       </p>
-      <button disabled={!jobs.length || busy} onClick={download}>
+      <button className="primary" disabled={!jobs.length || busy} onClick={download}>
         Export {jobs.length} {jobs.length === 1 ? "job" : "jobs"} as CSV
       </button>
       <h2>Import jobs</h2>

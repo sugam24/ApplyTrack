@@ -41,3 +41,9 @@ Preferences are limited to nonsecret presentation choices. Saved filters store t
 ## 1.0.0
 
 Courtesy phrases count as a confirmation only when no other event matches. Strong confirmation phrases combined with a rejection remain contradictory and need review. Academic references shorter than five alphanumeric characters are not identifiers. Reconnect keeps the device-local session and replaces only the keyring credential, after verifying the same account. Daily snapshots follow 30 daily, 12 weekly and 12 monthly retention. Upgrade and restore snapshots stay until the user removes them. The stable deb keeps the plain Debian version 1.0.0.
+
+## 1.1.0
+
+The user asked for records and documents they can see, open and keep without ApplyTrack, comparable to a spreadsheet on their own disk. A job tracker holds no passwords, and an encryption key tied to the login keyring made data unrecoverable after an OS reinstall. So records, snapshots and documents are now plain files in `~/Documents/ApplyTrack`, which uninstalling never touches. Only genuine secrets, the Gmail OAuth credentials, remain in the keyring. Data and Backups folders stay private to the user (mode 700). Saved backup copies are plain SQLite; restoring still accepts older passphrase-protected backups.
+
+PDFs render inside the app with pdf.js (fonts, character maps and decoders bundled, no network). Word and ODT files open in the default app.

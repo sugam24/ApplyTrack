@@ -390,3 +390,9 @@ mod tests {
         assert!(!response.contains("example.test") && !response.contains(&state.key));
     }
 }
+
+/// The disconnected or connected status, for the UI test bridge.
+#[cfg(test)]
+pub(crate) fn status(store: &Storage) -> Result<Summary> {
+    with_db(store, summary)
+}

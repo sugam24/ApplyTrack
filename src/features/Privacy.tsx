@@ -150,7 +150,7 @@ export default function Privacy({ onSaved }: { onSaved?: () => void } = {}) {
       change(result);
       show(undefined);
       if (update) {
-        tell("Saved to encrypted storage.");
+        tell("Privacy rules saved.");
         onSaved?.();
       }
     } catch (e) {

@@ -342,7 +342,7 @@ export default function Gmail({
             <p>
               Use a separate Google test account containing only synthetic
               messages. Review metadata first. Content analysis is optional and
-              imports are stored in encrypted local storage.
+              imports are saved with your other records.
             </p>
             <div className="warning">
               <b>

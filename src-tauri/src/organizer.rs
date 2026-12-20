@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     io::Write,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
-    time::{Duration, Instant},
 };
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -165,10 +166,17 @@ pub struct Document {
     created: String,
     size: i64,
     links: Vec<String>,
+    /// The plain copy in the Documents folder, when it exists.
+    path: Option<String>,
 }
 
-pub fn documents(db: &Connection) -> Result<Vec<Document>> {
-    let mut stmt=db.prepare("SELECT digest,filename,category,created,length(content) FROM documents ORDER BY rowid DESC")?;
+pub fn documents(db: &Connection, files: &Path) -> Result<Vec<Document>> {
+    let files_table = has_files(db)?;
+    let mut stmt = db.prepare(if files_table {
+        "SELECT d.digest,filename,category,created,length(content),f.path FROM documents d LEFT JOIN document_files f ON f.digest=d.digest ORDER BY d.rowid DESC"
+    } else {
+        "SELECT digest,filename,category,created,length(content),NULL FROM documents ORDER BY rowid DESC"
+    })?;
     let mut links =
         db.prepare("SELECT target FROM document_links WHERE digest=? ORDER BY rowid")?;
     let rows = stmt.query_map([], |r| {
@@ -176,6 +184,7 @@ pub fn documents(db: &Connection) -> Result<Vec<Document>> {
         let targets = links
             .query_map([&digest], |l| l.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let path: Option<String> = r.get(5)?;
         Ok(Document {
             digest,
             filename: r.get(1)?,
@@ -183,9 +192,21 @@ pub fn documents(db: &Connection) -> Result<Vec<Document>> {
             created: r.get(3)?,
             size: r.get(4)?,
             links: targets,
+            path: path
+                .map(|p| files.join(p))
+                .filter(|p| p.is_file())
+                .map(|p| p.display().to_string()),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn has_files(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='document_files')",
+        [],
+        |r| r.get(0),
+    )?)
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -207,6 +228,47 @@ pub fn verify(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+const KINDS: [&str; 8] = [
+    "CV",
+    "Cover letter",
+    "Statement of purpose",
+    "Proposal",
+    "Transcript",
+    "Letter",
+    "Offer",
+    "Other",
+];
+
+/// Stores one file and returns its checksum. Identical files share one copy.
+pub fn store(db: &Connection, filename: String, category: String, encoded: String) -> Result<String> {
+    let name = filename.trim();
+    if name.is_empty()
+        || name.len() > 250
+        || name.starts_with('.')
+        || name.contains(['/', '\\', '\0'])
+        || encoded.len() > 28000000
+    {
+        return Err("Document name or size is not supported.".into());
+    }
+    if !KINDS.contains(&category.as_str()) {
+        return Err("Document type is not supported.".into());
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+    if !matches!(
+        ext.as_deref(),
+        Some("pdf" | "png" | "jpg" | "jpeg" | "txt" | "docx" | "odt" | "doc" | "md" | "rtf")
+    ) {
+        return Err("Document type is not supported. Use PDF, Word, ODT, text or an image.".into());
+    }
+    let bytes = BASE64_STANDARD.decode(encoded)?;
+    if bytes.is_empty() || bytes.len() > 20971520 {
+        return Err("Document is empty or larger than 20 MB.".into());
+    }
+    let digest = hash(&bytes);
+    db.execute("INSERT INTO documents(digest,filename,category,content) VALUES(?,?,?,?) ON CONFLICT(digest) DO NOTHING",params![digest,name,category,bytes])?;
+    Ok(digest)
+}
+
 pub fn import(
     db: &Connection,
     filename: String,
@@ -214,16 +276,19 @@ pub fn import(
     encoded: String,
     targets: Vec<String>,
 ) -> Result<()> {
-    if filename.trim().is_empty() || filename.contains('/') || encoded.len() > 28000000 {
-        return Err("Invalid document".into());
-    }
-    let bytes = BASE64_STANDARD.decode(encoded)?;
-    let digest = hash(&bytes);
-    db.execute("INSERT INTO documents(digest,filename,category,content) VALUES(?,?,?,?) ON CONFLICT(digest) DO NOTHING",params![digest,filename,category,bytes])?;
+    let digest = store(db, filename, category, encoded)?;
     link(db, digest, targets, false)
 }
 
 pub fn link(db: &Connection, digest: String, targets: Vec<String>, replace: bool) -> Result<()> {
+    let known: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM documents WHERE digest=?)",
+        [&digest],
+        |r| r.get(0),
+    )?;
+    if !known {
+        return Err("Document not found. Reload and try again.".into());
+    }
     if replace {
         db.execute("DELETE FROM document_links WHERE digest=?", [&digest])?;
     }
@@ -240,53 +305,167 @@ pub fn link(db: &Connection, digest: String, targets: Vec<String>, replace: bool
     Ok(())
 }
 
-static PREVIEWS: Mutex<Vec<(Instant, tempfile::NamedTempFile)>> = Mutex::new(Vec::new());
-pub fn cleanup(all: bool) {
-    if let Ok(mut files) = PREVIEWS.lock() {
-        files.retain(|(t, _)| !all && t.elapsed() < Duration::from_secs(300));
+/// A folder name that is safe on any file system.
+fn folder_for(category: &str) -> String {
+    match category {
+        "CV" => "CVs".into(),
+        "Cover letter" => "Cover letters".into(),
+        "Statement of purpose" => "Statements of purpose".into(),
+        "Proposal" => "Proposals".into(),
+        "Transcript" => "Transcripts".into(),
+        "Letter" => "Letters".into(),
+        "Offer" => "Offers".into(),
+        _ => "Other".into(),
     }
 }
 
-pub fn view(db: &Connection, digest: String) -> Result<()> {
-    let (name, bytes): (String, Vec<u8>) = db.query_row(
-        "SELECT filename,content FROM documents WHERE digest=?",
-        [&digest],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+/// Writes every stored document as a normal file under `files`, so it can be
+/// opened, copied or backed up without ApplyTrack. Existing files are never
+/// overwritten: a different file with the same name gets a numbered name.
+pub fn materialize(db: &Connection, files: &Path) -> Result<()> {
+    if !has_files(db)? {
+        return Ok(());
+    }
+    let mut stmt = db.prepare(
+        "SELECT d.digest,filename,category,f.path FROM documents d LEFT JOIN document_files f ON f.digest=d.digest ORDER BY d.rowid",
     )?;
-    if hash(&bytes) != digest {
-        return Err("Invalid checksum".into());
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (digest, filename, category, current) in rows {
+        if current.as_ref().is_some_and(|p| files.join(p).is_file()) {
+            continue;
+        }
+        let bytes: Vec<u8> = db.query_row(
+            "SELECT content FROM documents WHERE digest=?",
+            [&digest],
+            |r| r.get(0),
+        )?;
+        let folder = folder_for(&category);
+        fs::create_dir_all(files.join(&folder))?;
+        let (stem, ext) = match filename.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s.to_owned(), format!(".{e}")),
+            _ => (filename.clone(), String::new()),
+        };
+        let mut relative = None;
+        for n in 1..1000 {
+            let name = if n == 1 {
+                filename.clone()
+            } else {
+                format!("{stem} ({n}){ext}")
+            };
+            let candidate = Path::new(&folder).join(&name);
+            let full = files.join(&candidate);
+            let taken: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM document_files WHERE path=? AND digest<>?)",
+                params![candidate.to_string_lossy(), digest],
+                |r| r.get(0),
+            )?;
+            if taken {
+                continue;
+            }
+            if full.exists() {
+                if fs::read(&full).is_ok_and(|b| hash(&b) == digest) {
+                    relative = Some(candidate);
+                    break;
+                }
+                continue;
+            }
+            let mut tmp = tempfile::NamedTempFile::new_in(files.join(&folder))?;
+            tmp.write_all(&bytes)?;
+            tmp.as_file().sync_all()?;
+            if tmp.persist_noclobber(&full).is_ok() {
+                let _ = fs::set_permissions(&full, fs::Permissions::from_mode(0o644));
+                relative = Some(candidate);
+                break;
+            }
+        }
+        let relative = relative.ok_or("No free file name")?;
+        db.execute(
+            "INSERT OR REPLACE INTO document_files VALUES(?,?)",
+            params![digest, relative.to_string_lossy()],
+        )?;
     }
-    let ext = name
-        .rsplit_once('.')
-        .ok_or("Missing file extension")?
-        .1
-        .to_lowercase();
-    if !matches!(
-        ext.as_str(),
-        "pdf" | "png" | "jpg" | "jpeg" | "txt" | "docx" | "odt"
-    ) {
-        return Err("Unsupported preview".into());
+    Ok(())
+}
+
+pub fn located(db: &Connection, files: &Path, digest: &str) -> Result<(String, PathBuf)> {
+    materialize(db, files)?;
+    Ok(db.query_row(
+        "SELECT filename,path FROM documents d JOIN document_files f ON f.digest=d.digest WHERE d.digest=?",
+        [digest],
+        |r| Ok((r.get(0)?, files.join(r.get::<_, String>(1)?))),
+    )?)
+}
+
+/// Removes a document from ApplyTrack and moves its file to the desktop trash,
+/// where it can still be recovered.
+pub fn remove(db: &Connection, files: &Path, digest: &str) -> Result<()> {
+    let path = located(db, files, digest).ok().map(|(_, p)| p);
+    if db.execute("DELETE FROM documents WHERE digest=?", [digest])? != 1 {
+        return Err("Document not found. Reload and try again.".into());
     }
-    let mut file = tempfile::Builder::new()
-        .prefix("applytrack-")
-        .suffix(&format!(".{ext}"))
-        .tempfile()?;
-    file.write_all(&bytes)?;
-    file.flush()?;
-    let mut child = Command::new("/usr/bin/xdg-open").arg(file.path()).spawn()?;
-    PREVIEWS
-        .lock()
-        .map_err(|_| "Preview unavailable")?
-        .push((Instant::now(), file));
+    if let Some(path) = path {
+        let trashed = Command::new("/usr/bin/gio")
+            .arg("trash")
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !trashed && path.exists() {
+            // Without a trash, keep the file rather than deleting it outright.
+            let kept = path.with_file_name(format!(
+                "removed - {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            let _ = fs::rename(&path, kept);
+        }
+    }
+    Ok(())
+}
+
+/// Opens a document with the system's default app.
+pub fn view(db: &Connection, files: &Path, digest: String) -> Result<()> {
+    let (_, path) = located(db, files, &digest)?;
+    let mut child = Command::new("/usr/bin/xdg-open").arg(&path).spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(301));
-        cleanup(false);
+    Ok(())
+}
+
+/// Reads one document for the built-in viewer. Prefers the file in the
+/// folder, so edits made there show up, and falls back to the stored copy.
+pub fn read(db: &Connection, files: &Path, digest: &str) -> Result<String> {
+    if let Ok((_, path)) = located(db, files, digest) {
+        if let Ok(bytes) = fs::read(&path) {
+            return Ok(BASE64_STANDARD.encode(bytes));
+        }
+    }
+    let bytes: Vec<u8> = db.query_row(
+        "SELECT content FROM documents WHERE digest=?",
+        [digest],
+        |r| r.get(0),
+    )?;
+    Ok(BASE64_STANDARD.encode(bytes))
+}
+
+/// Opens the folder holding a document, or the master folder.
+pub fn reveal(path: &Path) -> Result<()> {
+    let mut child = Command::new("/usr/bin/xdg-open").arg(path).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
     });
     Ok(())
 }
+
+pub fn cleanup(_all: bool) {}
 
 #[cfg(test)]
 mod tests {
@@ -398,6 +577,16 @@ mod desktop_checks {
         }
         assert_eq!(std::fs::read_to_string(root.join("received"))?, "ok");
         let bytes = b"sample-text-only";
+        let db = Connection::open_in_memory()?;
+        for m in [
+            include_str!("../migrations/001.sql"),
+            include_str!("../migrations/002.sql"),
+            include_str!("../migrations/003.sql"),
+            include_str!("../migrations/004.sql"),
+            include_str!("../migrations/008.sql"),
+        ] {
+            db.execute_batch(m)?;
+        }
         import(
             &db,
             "synthetic.txt".into(),
@@ -405,18 +594,17 @@ mod desktop_checks {
             BASE64_STANDARD.encode(bytes),
             vec![],
         )?;
-        view(&db, hash(bytes))?;
+        let files = root.join("Documents");
+        view(&db, &files, hash(bytes))?;
         for _ in 0..100 {
             if root.join("opened").exists() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
         let path = std::path::PathBuf::from(std::fs::read_to_string(root.join("opened"))?);
-        assert!(path.starts_with(&root));
+        assert_eq!(path, files.join("CVs/synthetic.txt"));
         assert_eq!(std::fs::read(&path)?, bytes);
-        cleanup(true);
-        assert!(!path.exists());
         Ok(())
     }
 }

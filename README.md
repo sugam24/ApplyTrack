@@ -1,6 +1,6 @@
 # ApplyTrack
 
-Offline-first Linux application tracker. Desktop version 1.0.0 saves jobs, academics, tasks, documents and privacy rules locally in SQLCipher. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
+Offline-first Linux application tracker. Desktop version 1.1.0 keeps jobs, academics, tasks, documents and privacy rules in one visible folder, `~/Documents/ApplyTrack`. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
 
 ## Test profile
 
@@ -13,18 +13,24 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.1.0_amd64.deb
 ```
 
 Installing 1.0.0 over the 1.0.0-rc.1 package (Debian version `1.0.0~rc.1`) is a normal apt upgrade with the same database format. No migration or pre-upgrade snapshot is needed.
 
-## Protect and recover your records
+## Your data folder
 
-Unlock your Linux login keyring when prompted. Only one instance can edit a profile. Release data lives under `$XDG_DATA_HOME/dev.applytrack.desktop/desktop/` (typically `~/.local/share/dev.applytrack.desktop/desktop/`). Debug builds use a separate development profile. If startup fails, close other instances, check free space and unlock Secret Service before retrying. Keep the database and original keyring together.
+Everything lives in `~/Documents/ApplyTrack`. Uninstalling ApplyTrack never touches it, so copying this folder to another drive or a cloud folder is a complete backup.
 
-In **Settings**, choose **Export encrypted backup**. Select a new file on another drive, then enter and confirm a unique recovery passphrase in the desktop prompt. Store it separately. Backups include jobs, trash, history, academics, manual tasks, privacy and reminder rules, document copies and links. Theme preferences stay on this machine.
+- `Documents/` has your CVs, cover letters and other files as normal files, sorted into folders by type. ApplyTrack also keeps a copy inside its records, so a deleted file comes back on the next launch.
+- `Data/applytrack.db` holds jobs, academics, calendar and settings as a plain SQLite file that DB Browser for SQLite, LibreOffice Base or Python can open. Close ApplyTrack before copying it.
+- `Backups/` has a daily copy (newest 30 days, then weekly for 12 weeks and monthly for 12 months) plus copies saved before upgrades and restores.
 
-Use **Restore portable backup** on a clean profile with the file and its recovery passphrase. Check the job counts before accepting replacement. **Restore local snapshot** requires the original profile key. Before replacing jobs, ApplyTrack saves a local copy of your current records. Local snapshots alone cannot recover from disk or keyring loss.
+Only one window can edit the folder at a time. Your Gmail sign-in, if connected, stays in the Linux login keyring and is never written to this folder.
+
+On the first launch of 1.1.0, records from the older hidden encrypted profile (`~/.local/share/dev.applytrack.desktop/desktop/`) are converted into this folder and checked. Unlock the login keyring if asked; this is the only time it is needed. The old folder stays as it was, with a `MOVED.txt` note, and can be deleted later. Debug builds and runs with a custom `XDG_DATA_HOME` (including the test profile launcher) keep using the hidden encrypted profile.
+
+In **Settings › Your data** you can open the folder, save a backup copy anywhere, restore a daily copy or restore from a backup file. Restoring saves your current records to Backups first. Older passphrase-protected backups still restore after you enter their passphrase.
 
 ## Browser preview
 
@@ -60,7 +66,7 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.1.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React runs ten synthetic privacy checks and sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.
@@ -69,9 +75,9 @@ The script requires desktop-file-utils. It extracts the package into a temporary
 
 Open **Companies** to search by employer, view all active roles or rename the company across those roles. The directory groups names ignoring case and repeated spaces. Trashed jobs keep their original company name.
 
-Use **Add job** or Ctrl+N to record a job. **More job details** includes deadlines, pay, recruiter, application materials and tags. CV and cover letter fields store references only. Use **Edit** to revise a record. Matching company and job ID or matching normalized posting URL prompts for confirmation. Similar titles alone do not block a save.
+Use **Add job** or Ctrl+N to record a job. **More job details** includes deadlines, pay, recruiter, application materials and tags. The CV field attaches a real file (a saved one or a new upload) and the cover letter can be a file or text. PDFs, images and text files open in the built-in viewer. Use **Edit** to revise a record. Matching company and job ID or matching normalized posting URL prompts for confirmation. Similar titles alone do not block a save.
 
-**CSV** accepts UTF-8 files up to 5 MB and 10,000 rows. Review the column mapping and preview. Imports skip invalid rows and default to excluding duplicates. Importing appends records. Export includes active jobs and their details in plaintext. Values that resemble spreadsheet formulas gain a leading apostrophe. For complete recovery use an encrypted backup instead.
+**CSV** accepts UTF-8 files up to 5 MB and 10,000 rows. Review the column mapping and preview. Imports skip invalid rows and default to excluding duplicates. Importing appends records. Export includes active jobs and their details in plaintext. Values that resemble spreadsheet formulas gain a leading apostrophe. For complete recovery copy the ApplyTrack folder or save a backup copy in Settings.
 
 Before upgrading, export a portable backup from the current version. The release candidate creates an encrypted local snapshot before upgrading existing profiles. Older app versions cannot read the upgraded database.
 
@@ -101,7 +107,7 @@ When a job, PhD application or professor reaches Interview, Final interview or M
 
 Private desktop alerts are opt-in and contain no names. They fire while ApplyTrack runs. To keep them running, tick **Keep reminders running** in Reminder settings: ApplyTrack opens at login, starts hidden in the tray, and closing the window hides it. Open it from the tray menu or the app launcher, and use **Quit ApplyTrack** in the tray menu to stop it. Unticking removes the login entry. A logged Reply cancels the outstanding outreach reminder for that professor. Bounce and Vacation reply are separate log types.
 
-Use **Documents** in the desktop app to choose or drop a supported file up to 20 MB. Select the exact records for that version. Changed contents create a separate version even with the same name. Identical copies share one file and retain existing links. Searching by record name finds its documents. Only open trusted documents. Native preview creates a temporary plaintext file, removed after five minutes or on normal exit. Crashes and external viewer caches can leave copies.
+Use **Documents** in the desktop app to click or drop a PDF, Word, ODT, text or image file up to 20 MB. The type is guessed from the file name, and you can link it to jobs and applications. Changed contents create a separate version even with the same name; identical copies share one file. **View** opens PDFs, images and text inside ApplyTrack; Word and ODT open in the default app. **Remove** moves the file to the desktop Trash. Professors, PhD applications, scholarships and universities have a Files section for the same files.
 
 Export a portable backup before upgrading. Restoring a backup from before 0.5.0 replaces the entire workspace and clears tasks and document copies. Each daily snapshot includes the vault. Since 1.0.0, ApplyTrack keeps the newest 30 daily snapshots plus one per week for 12 weeks and one per month for 12 months, and deletes older `daily-*.db` files after a new daily snapshot succeeds. Upgrade and pre-restore snapshots and your exports are never pruned.
 
@@ -129,7 +135,7 @@ Live Google sign-in and an empty-mailbox sync were verified with a dedicated tes
 
 The [Gmail read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes) is restricted and permits broader access than the metadata requests made here. Local policy cannot limit a stolen token. External projects in Testing generally receive [refresh tokens that expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration) for this scope. Reconnect if required.
 
-The app follows the [desktop authorization flow](https://developers.google.com/identity/protocols/oauth2/native-app) and [Gmail synchronization guidance](https://developers.google.com/workspace/gmail/api/guides/sync). It uses selected subject keywords, approved contacts and labels for candidate discovery. This can miss mail. Scheduled sync reads metadata only. The app cannot send mail. The encrypted session is excluded from backups. Imported facts and deduplication fingerprints are backed up. Browser preview has no Gmail connection.
+The app follows the [desktop authorization flow](https://developers.google.com/identity/protocols/oauth2/native-app) and [Gmail synchronization guidance](https://developers.google.com/workspace/gmail/api/guides/sync). It uses selected subject keywords, approved contacts and labels for candidate discovery. This can miss mail. Scheduled sync reads metadata only. The app cannot send mail. The Gmail session is excluded from backups. Imported facts and deduplication fingerprints are backed up. Browser preview has no Gmail connection.
 
 ## Reviewing messages in 0.9.0
 
@@ -152,13 +158,13 @@ In **Jobs**, expand **Table options & bulk changes** to choose sorting, save a s
 On Wayland, build the Rust tests as described above. Use the executable path printed by Cargo on the Running unittests line, relative to src-tauri. From the repository root run the following, replacing HASH with that build's suffix.
 
 ```bash
-scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.1.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
 ```
 
 To rehearse a same-schema upgrade from the release candidate, add `same-schema`. It also checks that no migration snapshot is created and that a portable backup restores into a fresh profile.
 
 ```bash
-scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH same-schema
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.1.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH same-schema
 ```
 
 Use trusted local builds only. The script opens and stops three desktop windows in a temporary home with a private D-Bus and keyring. Leave those windows alone while the Rust test seeds a synthetic job, verifies the upgrade from schema 5 to 7 and restores the pre-upgrade snapshot. The script removes its temporary profile on exit.

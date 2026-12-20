@@ -1,4 +1,5 @@
 const EVENTS: &str = include_str!("../migrations/007.sql");
+const FILES: &str = include_str!("../migrations/008.sql");
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
 const PRIVACY: &str = include_str!("../migrations/005.sql");
@@ -27,13 +28,21 @@ pub struct Draft {
     details: BTreeMap<String, String>,
 }
 
-fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
+/// A file attached from the job form, stored like any other document.
+#[derive(Deserialize, Clone)]
+pub struct Upload {
+    field: String,
+    filename: String,
+    encoded: String,
+}
+
+fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<String> {
     let Draft {
         company,
         title,
         status,
         date,
-        details,
+        mut details,
     } = draft;
     let (id, event) = if let Some(id) = id {
         if tx.execute(
@@ -42,6 +51,22 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
         )? != 1
         {
             return Err("Missing job".into());
+        }
+        // A replaced CV or cover letter file stops being linked to this job.
+        let mut old = tx.prepare(
+            "SELECT substr(value,5) FROM job_details WHERE job=? AND field IN ('cv','cover') AND value LIKE 'doc:%'",
+        )?;
+        let previous = old
+            .query_map([&id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(old);
+        for digest in previous {
+            if !details.values().any(|v| v.strip_prefix("doc:") == Some(&digest)) {
+                tx.execute(
+                    "DELETE FROM document_links WHERE digest=? AND target=?",
+                    params![digest, id],
+                )?;
+            }
         }
         tx.execute("DELETE FROM job_details WHERE job=?", [&id])?;
         (id, format!("Edited · {status}"))
@@ -53,9 +78,16 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
         )?;
         (id, format!("Added · {status}"))
     };
-    for (field, value) in details {
+    for (field, value) in std::mem::take(&mut details) {
         if value.trim().is_empty() {
             continue;
+        }
+        // A CV or cover letter can point at a stored document.
+        if let Some(digest) = value.strip_prefix("doc:") {
+            if !matches!(field.as_str(), "cv" | "cover") {
+                return Err("Only CV and cover letter can hold a file".into());
+            }
+            organizer::link(tx, digest.to_owned(), vec![id.clone()], false)?;
         }
         if matches!(field.as_str(), "deadline" | "followUp") {
             chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")?;
@@ -72,13 +104,34 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<()> {
         "INSERT INTO history(job,event) VALUES(?,?)",
         params![id, event],
     )?;
-    Ok(())
+    Ok(id)
+}
+
+/// Saves one job and stores any newly attached files, linked to that job.
+fn save_with(
+    tx: &Connection,
+    id: Option<String>,
+    mut draft: Draft,
+    uploads: Vec<Upload>,
+) -> Result<String> {
+    for upload in uploads {
+        let category = match upload.field.as_str() {
+            "cv" => "CV",
+            "cover" => "Cover letter",
+            _ => return Err("Invalid attachment".into()),
+        };
+        let digest = organizer::store(tx, upload.filename, category.into(), upload.encoded)?;
+        draft
+            .details
+            .insert(upload.field.clone(), format!("doc:{digest}"));
+    }
+    save(tx, id, draft)
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
-const OPEN_ERROR:&str="Cannot open encrypted records. Check the keyring, database version and file permissions. Keep the original files for recovery.";
+const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
 #[derive(Deserialize)]
 #[serde(tag = "kind")]
@@ -131,6 +184,11 @@ pub enum Action {
     Save {
         id: Option<String>,
         draft: Draft,
+        #[serde(default)]
+        uploads: Vec<Upload>,
+    },
+    Unfile {
+        digest: String,
     },
     Rename {
         ids: Vec<String>,
@@ -169,22 +227,84 @@ pub struct Job {
 pub struct Storage(pub Mutex<Option<Store>>);
 pub struct Store {
     pub(crate) db: Connection,
+    /// Daily, upgrade and pre-restore snapshots.
     dir: PathBuf,
+    /// Plain copies of stored documents, grouped by type.
+    pub(crate) files: PathBuf,
+    /// The visible master folder, when records live in one.
+    root: Option<PathBuf>,
     key: String,
     _lock: File,
 }
 
-fn connect(path: &Path, key: &str, read_only: bool) -> Result<Connection> {
-    if key.is_empty() {
-        return Err("Empty key".into());
+/// Where one profile keeps its records, snapshots and documents.
+pub(crate) struct Layout {
+    data: PathBuf,
+    backups: PathBuf,
+    files: PathBuf,
+    root: Option<PathBuf>,
+    name: &'static str,
+    /// Records and snapshots are plain SQLite files, readable without ApplyTrack.
+    plain: bool,
+    /// An older hidden profile to copy from on first launch.
+    legacy: Option<PathBuf>,
+}
+
+impl Layout {
+    /// The original single hidden folder, still used by tests and isolated profiles.
+    pub(crate) fn hidden(dir: PathBuf) -> Self {
+        Self {
+            files: dir.join("Documents"),
+            backups: dir.clone(),
+            data: dir,
+            root: None,
+            name: "jobs.db",
+            plain: false,
+            legacy: None,
+        }
     }
+    /// One visible folder, such as ~/Documents/ApplyTrack, that survives uninstalling.
+    pub(crate) fn master(root: PathBuf, legacy: Option<PathBuf>) -> Self {
+        Self {
+            data: root.join("Data"),
+            backups: root.join("Backups"),
+            files: root.join("Documents"),
+            root: Some(root),
+            name: "applytrack.db",
+            plain: true,
+            legacy,
+        }
+    }
+}
+
+const README: &str = "ApplyTrack keeps everything in this folder. Uninstalling ApplyTrack
+does not touch it, so copy this folder to keep or move your data.
+
+Documents/  Your CVs, cover letters and other files, as normal files you can open,
+            copy or attach anywhere. ApplyTrack also keeps a copy inside its
+            records so a single backup file is complete.
+Data/       applytrack.db holds your jobs, academics, calendar and settings. It is a
+            normal SQLite file that DB Browser for SQLite or LibreOffice Base can open.
+            Close ApplyTrack before copying it.
+Backups/    Automatic daily copies (newest 30 days, then weekly and monthly), plus
+            copies saved before upgrades and restores. Restore one in Settings.
+
+Your Gmail sign-in, if you connect it, stays in the Linux login keyring and is
+never written here.
+";
+
+fn connect(path: &Path, key: &str, read_only: bool) -> Result<Connection> {
     let db = if read_only {
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?
     } else {
         Connection::open(path)?
     };
-    db.pragma_update(None, "key", key)?;
+    // An empty key means a plain SQLite file that any SQLite tool can open.
+    if !key.is_empty() {
+        db.pragma_update(None, "key", key)?;
+    }
     let _: String = db.query_row("PRAGMA cipher_version", [], |r| r.get(0))?;
+    let _: i64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))?;
     db.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY;",
     )?;
@@ -198,7 +318,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -328,6 +448,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         if version(db)? >= 7 {
             archive.execute_batch(EVENTS)?;
         }
+        if version(db)? >= 8 {
+            archive.execute_batch(FILES)?;
+        }
         replace(db, &mut archive)?;
     }
     verify(&connect(tmp.path(), key, true)?)?;
@@ -342,25 +465,139 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
     Ok(())
 }
 
+fn private_dir(dir: &Path) -> Result<()> {
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// Writes a plain SQLite copy of an encrypted database to `dest`.
+fn decrypt_copy(source: &Path, key: &str, dest: &Path) -> Result<()> {
+    // Opening for writing rolls back any interrupted transaction first.
+    let db = connect(source, key, false)?;
+    verify(&db)?;
+    let tmp = tempfile::NamedTempFile::new_in(dest.parent().ok_or("Invalid destination")?)?;
+    db.execute_batch("PRAGMA foreign_keys=OFF")?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS plain KEY ''",
+        [tmp.path().to_string_lossy()],
+    )?;
+    db.query_row("SELECT sqlcipher_export('plain')", [], |_| Ok(()))?;
+    db.execute_batch(&format!(
+        "PRAGMA plain.user_version={}; PRAGMA plain.application_id=1096045131;",
+        version(&db)?
+    ))?;
+    db.execute_batch("DETACH DATABASE plain")?;
+    let copy = connect(tmp.path(), "", true)?;
+    verify(&copy)?;
+    let count = |db: &Connection| -> Result<Vec<i64>> {
+        let mut counts = Vec::new();
+        for table in ["jobs", "history", "academics", "documents", "document_links"] {
+            let exists: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+                [table],
+                |r| r.get(0),
+            )?;
+            if exists {
+                counts.push(db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?);
+            }
+        }
+        Ok(counts)
+    };
+    if count(&copy)? != count(&db)? {
+        return Err("Copied records differ".into());
+    }
+    drop(copy);
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(dest)?;
+    Ok(())
+}
+
+/// Converts an older hidden, encrypted profile into the master folder once.
+/// The old folder is left untouched as a safety copy. Nothing is deleted.
+fn adopt(legacy: &Path, layout: &Layout, key: &str) -> Result<()> {
+    let old = legacy.join("jobs.db");
+    let new = layout.data.join(layout.name);
+    if new.try_exists()? || !old.try_exists()? {
+        return Ok(());
+    }
+    // Keep an older app version from writing while the copy is made.
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(legacy.join("profile.lock"))?;
+    lock.try_lock()
+        .map_err(|_| "Close the other ApplyTrack window first.")?;
+    decrypt_copy(&old, key, &new)?;
+    for entry in fs::read_dir(legacy)?.flatten() {
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if (text.starts_with("daily-") || text.starts_with("before-")) && text.ends_with(".db") {
+            let target = layout.backups.join(&name);
+            if !target.try_exists()? && decrypt_copy(&entry.path(), key, &target).is_err() {
+                // Keep an unreadable snapshot as it was rather than skip it.
+                let kept = layout.backups.join("encrypted").join(&name);
+                fs::create_dir_all(layout.backups.join("encrypted"))?;
+                if !kept.try_exists()? {
+                    fs::copy(entry.path(), kept)?;
+                }
+            }
+        }
+    }
+    let _ = fs::write(
+        legacy.join("MOVED.txt"),
+        format!(
+            "ApplyTrack copied these records to {} on {}.\nThis folder is kept unchanged as a safety copy. You can delete it once you are happy.\n",
+            layout.root.as_deref().unwrap_or(&layout.data).display(),
+            chrono::Local::now().date_naive()
+        ),
+    );
+    Ok(())
+}
+
 impl Store {
+    #[cfg(test)]
     fn open(dir: PathBuf, get_key: impl FnOnce(bool) -> Result<String>) -> Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)?;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        Self::open_in(Layout::hidden(dir), get_key)
+    }
+
+    pub(crate) fn open_in(
+        layout: Layout,
+        get_key: impl FnOnce(bool) -> Result<String>,
+    ) -> Result<Self> {
+        private_dir(&layout.data)?;
+        private_dir(&layout.backups)?;
+        if let Some(root) = &layout.root {
+            let note = root.join("README.txt");
+            if !note.try_exists()? {
+                fs::write(note, README)?;
+            }
+        }
+        let dir = layout.backups.clone();
         let lock = File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join("profile.lock"))?;
+            .open(layout.data.join("profile.lock"))?;
         lock.try_lock()
             .map_err(|_| "Close the other ApplyTrack window first.")?;
-        let path = dir.join("jobs.db");
-        let exists = path.try_exists()?;
-        let key = get_key(exists)?;
-        if !exists {
-            let tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        let path = layout.data.join(layout.name);
+        let legacy = layout
+            .legacy
+            .as_ref()
+            .filter(|old| old.join("jobs.db").exists());
+        let key = if layout.plain {
+            // The keyring is only needed once, to read an older encrypted profile.
+            if let Some(old) = legacy.filter(|_| !path.exists()) {
+                adopt(old, &layout, &get_key(true)?)?;
+            }
+            String::new()
+        } else {
+            get_key(path.try_exists()?)?
+        };
+        if !path.try_exists()? {
+            let tmp = tempfile::NamedTempFile::new_in(&layout.data)?;
             let mut new = connect(tmp.path(), &key, false)?;
             let tx = new.transaction()?;
             tx.execute_batch(SCHEMA)?;
@@ -372,16 +609,17 @@ impl Store {
                 tx.execute_batch(GMAIL)?;
             }
             tx.execute_batch(EVENTS)?;
+            tx.execute_batch(FILES)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 7 {
+        if version(&db)? < 8 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v7-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v8-{}.db", Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
@@ -400,17 +638,25 @@ impl Store {
             if version(&tx)? == 5 {
                 tx.execute_batch(GMAIL)?;
             }
-            tx.execute_batch(EVENTS)?;
-            crate::gmail::invalidate(&tx)?;
+            if version(&tx)? == 6 {
+                tx.execute_batch(EVENTS)?;
+                crate::gmail::invalidate(&tx)?;
+            }
+            tx.execute_batch(FILES)?;
             verify(&tx)?;
             tx.commit()?;
         }
-        Ok(Self {
+        let store = Self {
             db,
             dir,
+            files: layout.files,
+            root: layout.root,
             key,
             _lock: lock,
-        })
+        };
+        // A folder that cannot be written must not hide the records.
+        let _ = organizer::materialize(&store.db, &store.files);
+        Ok(store)
     }
 
     fn jobs(&self) -> Result<Vec<Job>> {
@@ -508,15 +754,19 @@ impl Store {
                 return Ok(tx.commit()?);
             }
             Action::View { digest } => {
-                organizer::view(&tx, digest)?;
+                organizer::view(&tx, &self.files, digest)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unfile { digest } => {
+                organizer::remove(&tx, &self.files, &digest)?;
                 return Ok(tx.commit()?);
             }
             Action::Academic { record } => {
                 academic::save(&tx, record)?;
                 return Ok(tx.commit()?);
             }
-            Action::Save { id, draft } => {
-                save(&tx, id, draft)?;
+            Action::Save { id, draft, uploads } => {
+                save_with(&tx, id, draft, uploads)?;
                 return Ok(tx.commit()?);
             }
             Action::Rename { ids, name } => {
@@ -694,9 +944,17 @@ impl Store {
             let path = dialog(&[
                 "--file-selection",
                 "--save",
-                "--title=Choose a new backup file",
-                "--filename=ApplyTrack.atbackup",
+                "--title=Choose a new backup file (another drive is safest)",
+                &format!(
+                    "--filename={}/ApplyTrack-backup-{}.db",
+                    self.dir.display(),
+                    chrono::Local::now().date_naive()
+                ),
             ])?;
+            if self.key.is_empty() {
+                // A plain copy any SQLite tool can open, like the records themselves.
+                return snapshot(&self.db, Path::new(&path), "");
+            }
             let pass = password()?;
             if pass != dialog(&["--password", "--title=Confirm recovery passphrase"])? {
                 return Err("Passphrases differ".into());
@@ -707,15 +965,21 @@ impl Store {
         let start = if local {
             format!("--filename={}/", self.dir.display())
         } else {
-            "--file-filter=*.atbackup *".to_owned()
+            "--file-filter=ApplyTrack backups | *.db *.atbackup".to_owned()
         };
         let path = dialog(&[
             "--file-selection",
             "--title=Select ApplyTrack backup",
             &start,
         ])?;
-        let key = if local { self.key.clone() } else { password()? };
-        let source = connect(Path::new(&path), &key, true)?;
+        // Plain copies open directly. Older encrypted ones need their key or passphrase.
+        let source = match connect(Path::new(&path), &self.key, true)
+            .or_else(|_| connect(Path::new(&path), "", true))
+        {
+            Ok(db) => db,
+            Err(_) if local => return Err("Snapshot unreadable".into()),
+            Err(_) => connect(Path::new(&path), &password()?, true)?,
+        };
         source.execute_batch("BEGIN")?;
         verify(&source)?;
         let (total, trash): (i64, i64) = source.query_row(
@@ -731,7 +995,7 @@ impl Store {
         let (tasks, docs) = if version(&source)? >= 4 {
             (
                 organizer::plan(&source)?.tasks.len(),
-                organizer::documents(&source)?.len(),
+                organizer::documents(&source, Path::new("/nonexistent"))?.len(),
             )
         } else {
             (0, 0)
@@ -783,11 +1047,50 @@ pub async fn privacy_rules(
     .map_err(|_| OPEN_ERROR.to_string())?
 }
 
+/// Reads a document for the built-in viewer, or shows a file or the master
+/// folder in the file manager. Nothing here changes records.
+#[tauri::command]
+pub async fn document_file(
+    app: tauri::AppHandle,
+    digest: Option<String>,
+    action: String,
+) -> std::result::Result<String, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Storage>();
+        let guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+        let store = guard.as_ref().ok_or(OPEN_ERROR)?;
+        file_action(store, digest, &action).map_err(|_| {
+            "The file could not be opened. Check that the ApplyTrack folder is available.".to_string()
+        })
+    })
+    .await
+    .map_err(|_| OPEN_ERROR.to_string())?
+}
+
+fn file_action(store: &Store, digest: Option<String>, action: &str) -> Result<String> {
+    match (action, digest) {
+        ("read", Some(d)) => organizer::read(&store.db, &store.files, &d),
+        ("reveal", Some(d)) => {
+            let path = organizer::located(&store.db, &store.files, &d)?.1;
+            organizer::reveal(path.parent().ok_or("No folder")?)?;
+            Ok(String::new())
+        }
+        ("folder", None) => {
+            organizer::reveal(store.root.as_ref().unwrap_or(&store.files))?;
+            Ok(String::new())
+        }
+        _ => Err("Unknown file action".into()),
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Workspace {
     verified: Option<String>,
     plan: organizer::Plan,
     documents: Vec<organizer::Document>,
+    /// The folder the person can open to find their files.
+    folder: String,
     jobs: Vec<Job>,
     academics: Vec<academic::Record>,
 }
@@ -799,16 +1102,50 @@ pub async fn records(
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Storage>();
-        let root = app.path().app_data_dir().map_err(|_| OPEN_ERROR)?;
-        dispatch(&state, root, action)
+        let home = home(&app).map_err(|_| OPEN_ERROR)?;
+        dispatch(&state, home, action)
     })
     .await
     .map_err(|_| OPEN_ERROR.to_string())?
 }
 
+/// Where records live. Normal desktop use gets one visible master folder.
+pub(crate) enum Home {
+    /// The older hidden app data folder, kept for development builds and
+    /// isolated profiles that set their own XDG_DATA_HOME.
+    Hidden(PathBuf),
+    Master { root: PathBuf, legacy: PathBuf },
+}
+
+fn home(app: &tauri::AppHandle) -> Result<Home> {
+    use tauri::Manager;
+    let data = app.path().app_data_dir()?;
+    if let Some(dir) = std::env::var_os("APPLYTRACK_HOME").filter(|d| !d.is_empty()) {
+        return Ok(Home::Master {
+            root: dir.into(),
+            legacy: data,
+        });
+    }
+    let standard = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"));
+    let isolated = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .is_some_and(|d| Some(PathBuf::from(d)) != standard);
+    if cfg!(debug_assertions) || isolated {
+        return Ok(Home::Hidden(data));
+    }
+    let documents = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir().map(|h| h.join("Documents")))?;
+    Ok(Home::Master {
+        root: documents.join("ApplyTrack"),
+        legacy: data,
+    })
+}
+
 fn dispatch(
     state: &Storage,
-    root: PathBuf,
+    home: Home,
     action: Action,
 ) -> std::result::Result<Workspace, String> {
     let mut guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
@@ -821,7 +1158,11 @@ fn dispatch(
             "desktop"
         };
         let mut key_failed = false;
-        let opened = Store::open(root.join(profile), |exists| {
+        let layout = match home {
+            Home::Hidden(root) => Layout::hidden(root.join(profile)),
+            Home::Master { root, legacy } => Layout::master(root, Some(legacy.join(profile))),
+        };
+        let opened = Store::open_in(layout, |exists| {
             let result = profile_key(profile, exists);
             key_failed = result.is_err();
             result
@@ -848,10 +1189,16 @@ fn dispatch(
                 .daily()
                 .map_err(|_| "Daily snapshot failed. Check free space before retrying.")?;
             if !matches!(other, Action::Load) {
-                store.change(other).map_err(|_| {
-                    "Record could not be saved. Check fields, dates and disk space."
+                store.change(other).map_err(|err| {
+                    let text = err.to_string();
+                    if text.starts_with("Document ") || text.starts_with("Choose ") {
+                        text
+                    } else {
+                        "Record could not be saved. Check fields, dates and disk space.".into()
+                    }
                 })?;
             }
+            let _ = organizer::materialize(&store.db, &store.files);
         }
     }
     Ok(Workspace {
@@ -861,7 +1208,17 @@ fn dispatch(
             .optional()
             .map_err(|_| OPEN_ERROR)?,
         plan: organizer::plan(&store.db).map_err(|_| OPEN_ERROR)?,
-        documents: organizer::documents(&store.db).map_err(|_| OPEN_ERROR)?,
+        documents: organizer::documents(&store.db, &store.files).map_err(|_| OPEN_ERROR)?,
+        folder: {
+            let path = store.root.as_ref().unwrap_or(&store.files);
+            match std::env::var_os("HOME").map(PathBuf::from) {
+                Some(home) if path.starts_with(&home) => format!(
+                    "~/{}",
+                    path.strip_prefix(&home).unwrap_or(path).display()
+                ),
+                _ => path.display().to_string(),
+            }
+        },
         jobs: store.jobs().map_err(|_| OPEN_ERROR)?,
         academics: academic::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
@@ -870,6 +1227,7 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::prelude::*;
     #[test]
     #[ignore = "Requires a disposable Secret Service session"]
     fn keyring_restart() {
@@ -879,15 +1237,34 @@ mod tests {
         );
         let root = tempfile::tempdir().unwrap();
         let state = Storage::default();
-        let jobs = dispatch(&state, root.path().into(), add()).unwrap();
+        let jobs = dispatch(&state, Home::Hidden(root.path().into()), add()).unwrap();
         drop(state);
-        let loaded = dispatch(&Storage::default(), root.path().into(), Action::Load).unwrap();
+        let loaded = dispatch(&Storage::default(), Home::Hidden(root.path().into()), Action::Load).unwrap();
         assert!(jobs.verified.is_none());
         assert!(loaded.verified.is_some());
         assert_eq!(loaded.jobs, jobs.jobs);
         assert_eq!(loaded.academics, jobs.academics);
         assert_eq!(loaded.documents, jobs.documents);
         assert_eq!(loaded.plan, jobs.plan);
+    }
+
+    #[test]
+    #[ignore = "Requires scripts/check-migration.sh and its isolated Secret Service"]
+    fn seed_hidden_profile() -> Result<()> {
+        let home = PathBuf::from(std::env::var("HOME")?);
+        assert!(home.starts_with("/tmp"));
+        let dir = home.join(".local/share/dev.applytrack.desktop/desktop");
+        let mut store = Store::open(dir, |exists| profile_key("desktop", exists))?;
+        store.change(add())?;
+        let id = store.jobs()?[0].id.clone();
+        store.change(Action::Document {
+            filename: "Synthetic CV.pdf".into(),
+            category: "CV".into(),
+            encoded: BASE64_STANDARD.encode(b"%PDF-1.4 synthetic migration check"),
+            targets: vec![id],
+        })?;
+        store.daily()?;
+        Ok(())
     }
 
     #[test]
@@ -909,13 +1286,13 @@ mod tests {
         let pre_upgrade = |profile: &Path| -> Result<Vec<PathBuf>> {
             Ok(fs::read_dir(profile)?
                 .flatten()
-                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v7-"))
+                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v8-"))
                 .map(|f| f.path())
                 .collect())
         };
         match std::env::var("APPLYTRACK_UPGRADE_STEP")?.as_str() {
             "seed" if from == 7 => {
-                assert_eq!(version(&db)?, 7);
+                assert_eq!(version(&db)?, 8);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 drop(db);
                 let db = connect(&path, &key, false)?;
@@ -924,7 +1301,7 @@ mod tests {
                 tx.commit()?;
             }
             "verify" if from == 7 => {
-                assert_eq!(version(&db)?, 7);
+                assert_eq!(version(&db)?, 8);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 let count:i64=db.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
                 assert_eq!(count, 1);
@@ -947,11 +1324,11 @@ mod tests {
                 tx.commit()?;
             }
             "verify" => {
-                assert_eq!(version(&db)?, 7);
+                assert_eq!(version(&db)?, 8);
                 let snapshots = fs::read_dir(&profile)?.collect::<std::io::Result<Vec<_>>>()?;
                 let mut old = snapshots
                     .iter()
-                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v7-"));
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v8-"));
                 let backup = connect(
                     &old.next().ok_or("Missing upgrade snapshot")?.path(),
                     &key,
@@ -1055,7 +1432,7 @@ mod tests {
         save(&old, None, sample())?;
         drop(old);
         let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 7);
+        assert_eq!(version(&store.db)?, 8);
         let jobs = store.jobs()?;
         assert_eq!(jobs[0].details["jobId"], "TEST-42");
         store.change(Action::Academic {
@@ -1063,7 +1440,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -1095,7 +1472,7 @@ mod tests {
         store.change(add_doc("first", a.clone()))?;
         store.change(add_doc("first", b.clone()))?;
         store.change(add_doc("second", b.clone()))?;
-        let docs = organizer::documents(&store.db)?;
+        let docs = organizer::documents(&store.db, Path::new("/nonexistent"))?;
         assert_eq!(docs.len(), 2);
         let targets =
             |doc: &organizer::Document| serde_json::to_value(doc).unwrap()["links"].clone();
@@ -1109,12 +1486,12 @@ mod tests {
         snapshot(&store.db, &archive, "test passphrase")?;
         let mut clean = Store::open(dir.path().join("other"), |_| Ok("different".into()))?;
         clean.restore(&connect(&archive, "test passphrase", true)?)?;
-        assert_eq!(organizer::documents(&clean.db)?, docs);
+        assert_eq!(organizer::documents(&clean.db, Path::new("/nonexistent"))?, docs);
         assert_eq!(organizer::plan(&clean.db)?, organizer::plan(&store.db)?);
         let corrupt = connect(&archive, "test passphrase", false)?;
         corrupt.execute("UPDATE documents SET content=x'1234'", [])?;
         assert!(clean.restore(&corrupt).is_err());
-        assert_eq!(organizer::documents(&clean.db)?, docs);
+        assert_eq!(organizer::documents(&clean.db, Path::new("/nonexistent"))?, docs);
         Ok(())
     }
     #[test]
@@ -1130,7 +1507,7 @@ mod tests {
         drop(old);
         let open = || Store::open(dir.clone(), |_| Ok("synthetic".into()));
         let store = open()?;
-        assert_eq!(version(&store.db)?, 7);
+        assert_eq!(version(&store.db)?, 8);
         assert_eq!(store.jobs()?.len(), 1);
         let mut config = serde_json::to_value(privacy::load(&store.db)?)?;
         config["blocked"] = serde_json::json!(["do-not-read@example.test"]);
@@ -1147,7 +1524,7 @@ mod tests {
         assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
         let older = fs::read_dir(&dir)?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
             .unwrap();
         let source = connect(&older.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 4);
@@ -1165,7 +1542,7 @@ mod tests {
         privacy::Policy::default().save(&old)?;
         drop(old);
         let store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 7);
+        assert_eq!(version(&store.db)?, 8);
         store
             .db
             .execute("INSERT INTO gmail_session VALUES(1,'synthetic state')", [])?;
@@ -1184,6 +1561,7 @@ mod tests {
         Action::Save {
             id: None,
             draft: sample(),
+            uploads: vec![],
         }
     }
     fn sample() -> Draft {
@@ -1195,6 +1573,116 @@ mod tests {
             date: "2026-12-01".into(),
         }
     }
+    #[test]
+    fn master_folder_converts_old_profile_to_plain_files_and_keeps_the_original() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let legacy = tmp.path().join("hidden/desktop");
+        let pdf = b"%PDF-1.4 synthetic cv".to_vec();
+        {
+            let mut old = Store::open(legacy.clone(), |_| Ok("legacy key".into()))?;
+            old.change(add())?;
+            let id = old.jobs()?[0].id.clone();
+            old.change(Action::Document {
+                filename: "Synthetic CV.pdf".into(),
+                category: "CV".into(),
+                encoded: BASE64_STANDARD.encode(&pdf),
+                targets: vec![id],
+            })?;
+            old.daily()?;
+            old.db.execute("INSERT INTO gmail_session VALUES(1,'{}')", [])?;
+        }
+        let before = fs::read(legacy.join("jobs.db"))?;
+        let root = tmp.path().join("Documents/ApplyTrack");
+        let mut asked = 0;
+        let store = Store::open_in(Layout::master(root.clone(), Some(legacy.clone())), |exists| {
+            asked += 1;
+            assert!(exists);
+            Ok("legacy key".into())
+        })?;
+        assert_eq!(asked, 1);
+        // Plain SQLite, readable without any key.
+        let db_file = root.join("Data/applytrack.db");
+        assert!(fs::read(&db_file)?.starts_with(b"SQLite format 3"));
+        assert_eq!(store.jobs()?.len(), 1);
+        assert_eq!(version(&store.db)?, 8);
+        let session: i64 = store.db.query_row("SELECT count(*) FROM gmail_session", [], |r| r.get(0))?;
+        assert_eq!(session, 1, "a connected Gmail account stays connected");
+        assert_eq!(fs::read(root.join("Documents/CVs/Synthetic CV.pdf"))?, pdf);
+        assert!(root.join("README.txt").is_file());
+        let daily = fs::read_dir(root.join("Backups"))?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("daily-"))
+            .ok_or("missing copied snapshot")?;
+        assert!(fs::read(daily.path())?.starts_with(b"SQLite format 3"));
+        // The old encrypted profile is untouched apart from a note.
+        assert_eq!(fs::read(legacy.join("jobs.db"))?, before);
+        assert!(legacy.join("MOVED.txt").is_file());
+        drop(store);
+        // Later launches never ask the keyring again.
+        let store = Store::open_in(Layout::master(root.clone(), Some(legacy)), |_| {
+            Err("keyring should not be needed".into())
+        })?;
+        assert_eq!(store.jobs()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn job_form_attachments_are_files_linked_to_the_job() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("ApplyTrack");
+        let mut store = Store::open_in(Layout::master(root.clone(), None), |_| {
+            Err("a fresh master folder needs no keyring".into())
+        })?;
+        let mut draft = sample();
+        draft.details.insert("cover".into(), "Dear team, synthetic letter.".into());
+        store.change(Action::Save {
+            id: None,
+            draft,
+            uploads: vec![Upload {
+                field: "cv".into(),
+                filename: "Resume 2027.pdf".into(),
+                encoded: BASE64_STANDARD.encode(b"%PDF-1.7 one"),
+            }],
+        })?;
+        organizer::materialize(&store.db, &store.files)?;
+        let job = &store.jobs()?[0];
+        let digest = job.details["cv"].strip_prefix("doc:").ok_or("cv not a file")?.to_owned();
+        assert_eq!(job.details["cover"], "Dear team, synthetic letter.");
+        let docs = organizer::documents(&store.db, &store.files)?;
+        let doc = serde_json::to_value(&docs[0])?;
+        assert_eq!(doc["links"], serde_json::json!([job.id]));
+        let path = PathBuf::from(doc["path"].as_str().ok_or("no file")?);
+        assert_eq!(path, root.join("Documents/CVs/Resume 2027.pdf"));
+        // A different file with the same name never overwrites the first.
+        let id = job.id.clone();
+        store.change(Action::Document {
+            filename: "Resume 2027.pdf".into(),
+            category: "CV".into(),
+            encoded: BASE64_STANDARD.encode(b"%PDF-1.7 two"),
+            targets: vec![],
+        })?;
+        organizer::materialize(&store.db, &store.files)?;
+        assert_eq!(fs::read(&path)?, b"%PDF-1.7 one");
+        assert_eq!(fs::read(root.join("Documents/CVs/Resume 2027 (2).pdf"))?, b"%PDF-1.7 two");
+        // Reusing a stored CV links it, and an unknown one is refused.
+        let mut again = sample();
+        again.details.insert("cv".into(), format!("doc:{digest}"));
+        store.change(Action::Save { id: Some(id.clone()), draft: again.clone(), uploads: vec![] })?;
+        again.details.insert("cv".into(), "doc:0000".into());
+        assert!(store.change(Action::Save { id: Some(id.clone()), draft: again, uploads: vec![] }).is_err());
+        // Removing the CV from the job unlinks the file but keeps it.
+        store.change(Action::Save { id: Some(id), draft: sample(), uploads: vec![] })?;
+        let links: i64 = store.db.query_row("SELECT count(*) FROM document_links WHERE digest=?", [&digest], |r| r.get(0))?;
+        assert_eq!(links, 0);
+        assert_eq!(organizer::documents(&store.db, &store.files)?.len(), 2);
+        assert_eq!(BASE64_STANDARD.decode(organizer::read(&store.db, &store.files, &digest)?)?, b"%PDF-1.7 one");
+        // A deleted file in the folder comes back from the stored copy.
+        fs::remove_file(&path)?;
+        organizer::materialize(&store.db, &store.files)?;
+        assert_eq!(fs::read(&path)?, b"%PDF-1.7 one");
+        Ok(())
+    }
+
     #[test]
     fn restart_history_trash_and_recovery() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -1226,14 +1714,14 @@ mod tests {
         assert_eq!(clean.jobs()?, db.jobs()?);
         clean.change(add())?;
         let original = clean.jobs()?;
-        assert!(clean
-            .restore(&connect(&archive, "incorrect", true)?)
+        assert!(connect(&archive, "incorrect", true)
+            .and_then(|db| clean.restore(&db))
             .is_err());
         let mut bytes = fs::read(&archive)?;
         bytes[4200] ^= 1;
         fs::write(&archive, bytes)?;
-        assert!(clean
-            .restore(&connect(&archive, "independent test passphrase", true)?)
+        assert!(connect(&archive, "independent test passphrase", true)
+            .and_then(|db| clean.restore(&db))
             .is_err());
         assert_eq!(clean.jobs()?, original);
         Ok(())
@@ -1246,17 +1734,18 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 7);
+        assert_eq!(version(&store.db)?, 8);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
             id: Some("legacy".into()),
             draft: sample(),
+            uploads: vec![],
         })?;
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v7-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);
@@ -1421,4 +1910,71 @@ pub async fn export_csv(csv: String) -> std::result::Result<(), String> {
 pub(crate) fn synthetic_workspace(root: &Path) -> Result<Storage> {
     let store = Store::open(root.to_owned(), |_| Ok("synthetic-fixture-only".into()))?;
     Ok(Storage(Mutex::new(Some(store))))
+}
+
+/// Routes one UI command for the test bridge. Nothing opens other programs.
+#[cfg(test)]
+pub(crate) fn bridge_call(
+    state: &Storage,
+    root: &Path,
+    command: &str,
+    args: serde_json::Value,
+) -> (bool, String) {
+    let json = |r: std::result::Result<serde_json::Value, String>| match r {
+        Ok(v) => (true, v.to_string()),
+        Err(e) => (false, serde_json::Value::String(e).to_string()),
+    };
+    let home = || Home::Master {
+        root: root.join("Documents/ApplyTrack"),
+        legacy: root.join("hidden"),
+    };
+    json((|| -> std::result::Result<serde_json::Value, String> {
+        match command {
+            "app_info" => Ok(serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "platform": "linux", "smoke_test": false})),
+            "records" => {
+                let mut action: Action = serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?;
+                if matches!(action, Action::View { .. }) {
+                    action = Action::Load;
+                }
+                let w = dispatch(state, home(), action)?;
+                serde_json::to_value(w).map_err(|e| e.to_string())
+            }
+            "document_file" => {
+                let guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+                let store = guard.as_ref().ok_or(OPEN_ERROR)?;
+                let action = args["action"].as_str().unwrap_or("");
+                if action != "read" {
+                    return Ok(serde_json::Value::String(String::new()));
+                }
+                file_action(store, args["digest"].as_str().map(String::from), action)
+                    .map(serde_json::Value::String)
+                    .map_err(|e| e.to_string())
+            }
+            "privacy_rules" => {
+                let guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+                let store = guard.as_ref().ok_or(OPEN_ERROR)?;
+                if !args["update"].is_null() {
+                    let policy: privacy::Policy = serde_json::from_value(args["update"].clone()).map_err(|e| e.to_string())?;
+                    policy.validate()?;
+                    policy.save(&store.db).map_err(|e| e.to_string())?;
+                }
+                serde_json::to_value(privacy::load(&store.db).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+            }
+            "simulate_privacy" => {
+                let policy = serde_json::from_value(args["policy"].clone()).map_err(|e| e.to_string())?;
+                let metadata = serde_json::from_value(args["metadata"].clone()).map_err(|e| e.to_string())?;
+                let report = privacy::simulate_privacy(policy, metadata, args["once"].as_bool().unwrap_or(false))?;
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            }
+            "gmail" => {
+                if args["action"] != "Status" {
+                    return Err("Gmail is not available in this test.".into());
+                }
+                serde_json::to_value(crate::gmail::status(state)?).map_err(|e| e.to_string())
+            }
+            "background_mode" => Ok(serde_json::Value::Bool(false)),
+            "export_calendar" | "export_csv" | "quit" => Ok(serde_json::Value::Null),
+            _ => Err(format!("Unknown command {command}")),
+        }
+    })())
 }

@@ -51,7 +51,7 @@ it("keeps simulator metadata out of a saved policy and clears stale decisions", 
   });
   expect(screen.queryByText("Protected domain")).toBeNull();
   fireEvent.click(screen.getByText("Save rules"));
-  await screen.findByText("Saved to encrypted storage.");
+  await screen.findByText("Privacy rules saved.");
   expect(call.mock.calls[2]).toEqual([
     "privacy_rules",
     { update: { ...policy, mode: "Strict" } },

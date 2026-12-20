@@ -1,6 +1,6 @@
 {
   "productName": "ApplyTrack",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "dev.applytrack.desktop",
   "build": {
     "beforeDevCommand": "npm run dev -- --strictPort",
@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'"
     }
   },
   "bundle": {

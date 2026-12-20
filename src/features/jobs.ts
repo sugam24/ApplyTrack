@@ -11,7 +11,7 @@ export const fields: Record<string, string> = {
   source: "Source",
   recruiter: "Recruiter",
   referral: "Referral",
-  cv: "Submitted CV",
+  cv: "CV sent",
   cover: "Cover letter",
   deadline: "Deadline",
   followUp: "Follow-up",
@@ -172,7 +172,8 @@ export function mapped(row: string[], mapping: Record<string, number>): Draft {
     ),
   };
 }
-export function writeCsv(jobs: Draft[]) {
+/** Attached files are written by name; the file itself stays in Documents. */
+export function writeCsv(jobs: Draft[], name: (value: string) => string = (v) => v) {
   return Papa.unparse(
     [
       Object.values(columns),
@@ -181,7 +182,7 @@ export function writeCsv(jobs: Draft[]) {
         j.title,
         j.status,
         j.date,
-        ...Object.keys(fields).map((k) => j.details[k] || ""),
+        ...Object.keys(fields).map((k) => name(j.details[k] || "")),
       ]),
     ],
     { escapeFormulae: /^[\s]*[=+@\-\t\r]/ },

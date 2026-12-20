@@ -1,6 +1,10 @@
 import { useState, useRef } from "react";
-import { Plus, Search, X, GraduationCap } from "lucide-react";
+import { Plus, Search, X, GraduationCap, Eye, Paperclip } from "lucide-react";
 import config from "./academics.json";
+import { accept, checkFile, size, type Doc } from "./Vault";
+
+/** Files to attach or detach when an academic record is saved. */
+export type FileChanges = { upload: File[]; attach: string[]; detach: string[] };
 
 type Kind = keyof typeof config;
 const names: Record<Kind, string> = {
@@ -72,9 +76,127 @@ function create(kind: Kind): Academic {
 type Props = {
   entries: Academic[];
   busy: boolean;
-  save: (entry: Academic) => Promise<boolean>;
+  save: (entry: Academic, files?: FileChanges) => Promise<boolean>;
   notice: string;
+  docs?: Doc[];
+  view?: (doc: Doc) => void;
 };
+
+/** Real file attachments for a professor, application or scholarship. */
+function Files({
+  id,
+  docs,
+  view,
+  changes,
+  setChanges,
+}: {
+  id: string;
+  docs: Doc[];
+  view?: (doc: Doc) => void;
+  changes: FileChanges;
+  setChanges: (c: FileChanges) => void;
+}) {
+  const [problem, report] = useState("");
+  const linked = docs.filter(
+    (d) =>
+      (d.links.includes(id) && !changes.detach.includes(d.digest)) ||
+      changes.attach.includes(d.digest),
+  );
+  const others = docs.filter((d) => !linked.includes(d));
+  return (
+    <>
+      <h3>Files</h3>
+      {linked.map((d) => (
+        <div className="inline" key={d.digest}>
+          {view ? (
+            <button type="button" className="link" onClick={() => view(d)}>
+              <Eye /> {d.filename}
+            </button>
+          ) : (
+            d.filename
+          )}
+          <small>{d.category}</small>
+          <button
+            type="button"
+            aria-label={"Detach " + d.filename}
+            onClick={() =>
+              setChanges({
+                ...changes,
+                attach: changes.attach.filter((x) => x !== d.digest),
+                detach: d.links.includes(id)
+                  ? [...changes.detach, d.digest]
+                  : changes.detach,
+              })
+            }
+          >
+            <X />
+          </button>
+        </div>
+      ))}
+      {changes.upload.map((f, i) => (
+        <div className="inline" key={f.name + i}>
+          <span>
+            New: <b>{f.name}</b> ({size(f.size)})
+          </span>
+          <button
+            type="button"
+            aria-label={"Remove " + f.name}
+            onClick={() =>
+              setChanges({
+                ...changes,
+                upload: changes.upload.filter((_, n) => n !== i),
+              })
+            }
+          >
+            <X />
+          </button>
+        </div>
+      ))}
+      <div className="inline">
+        {others.length > 0 && (
+          <select
+            aria-label="Attach a saved document"
+            value=""
+            onChange={(e) =>
+              e.target.value &&
+              setChanges({
+                ...changes,
+                attach: [...changes.attach, e.target.value],
+                detach: changes.detach.filter((x) => x !== e.target.value),
+              })
+            }
+          >
+            <option value="">Attach a saved document…</option>
+            {others.map((d) => (
+              <option key={d.digest} value={d.digest}>
+                {d.filename} · {d.category}
+              </option>
+            ))}
+          </select>
+        )}
+        <label className="button">
+          <Paperclip /> Upload a file
+          <input
+            type="file"
+            accept={accept}
+            aria-label="Upload a file for this record"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              const error = checkFile(file);
+              report(error);
+              if (!error)
+                setChanges({ ...changes, upload: [...changes.upload, file] });
+            }}
+          />
+        </label>
+      </div>
+      {problem && <p role="alert">{problem}</p>}
+    </>
+  );
+}
+
 const fieldType = (key: string) =>
   /deadline$|^Next follow-up$|^Opening date$|^Submitted on$|^Expected result$/i.test(
     key,
@@ -91,14 +213,14 @@ const caption = (entry: Academic) =>
   ]
     .filter(Boolean)
     .join(" · ");
-function Editor({
-  initial,
-  entries,
-  save,
-  notice,
-  busy,
-}: { initial: Academic } & Props) {
+function Editor(props: { initial: Academic } & Props) {
+  const { initial, entries, save, notice, busy } = props;
   const [draft, set] = useState(initial);
+  const [changes, setChanges] = useState<FileChanges>({
+    upload: [],
+    attach: [],
+    detach: [],
+  });
   const { kind, body, links } = draft;
   const spec = config[kind];
   function patch(values: Partial<Body>) {
@@ -118,7 +240,7 @@ function Editor({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!busy) await save({ ...draft, name: draft.name.trim() });
+        if (!busy) await save({ ...draft, name: draft.name.trim() }, changes);
       }}
     >
       <fieldset disabled={busy}>
@@ -180,6 +302,13 @@ function Editor({
           )}
           {spec.fields.map((key) => {
             const value = body.fields[key] || "";
+            // Files are real attachments below. An older typed note stays readable.
+            if (key === "Documents")
+              return value ? (
+                <p key={key} className="legacy">
+                  Earlier note about documents: {value}
+                </p>
+              ) : null;
             const onChange = (
               e: React.ChangeEvent<
                 HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
@@ -396,6 +525,15 @@ function Editor({
               + Add recommender
             </button>
           </>
+        )}
+        {props.docs && (
+          <Files
+            id={draft.id}
+            docs={props.docs}
+            view={props.view}
+            changes={changes}
+            setChanges={setChanges}
+          />
         )}
         <h3>Checklist</h3>
         {body.checklist.map((item, i) => {
@@ -679,7 +817,10 @@ export default function Academics(props: Props & { focusRecord?: Academic }) {
         {draft && (
           <>
             <header>
-              <h2>{names[draft.kind]}</h2>
+              <h2>
+                {entries.some((a) => a.id === draft.id) ? "Edit " : "Add "}
+                {singular[draft.kind]}
+              </h2>
               <button
                 aria-label="Close academic record"
                 disabled={busy}
@@ -691,8 +832,8 @@ export default function Academics(props: Props & { focusRecord?: Academic }) {
             <Editor
               {...props}
               initial={draft}
-              save={async (entry) => {
-                const ok = await save(entry);
+              save={async (entry, files) => {
+                const ok = await save(entry, files);
                 if (ok) {
                   dialog.current?.close();
                   edit(undefined);

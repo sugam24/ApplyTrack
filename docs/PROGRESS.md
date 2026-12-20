@@ -143,3 +143,13 @@ Checks on this machine (Ubuntu 26.04.1, GNOME Wayland):
 - Native: 37 standard Rust tests passed, including per-item changes against old records and the login entry. Release build with --smoke-test reached frontend ready. scripts/check-desktop.sh (private D-Bus, disposable keyring, throwaway folders) passed handoff to a running instance, stale socket recovery after a crash, background start and launcher handoff to it.
 
 Not verified: the tray icon's appearance and menu on the user's own panel, GNOME Calendar and Google Calendar opening a real export, and notification display while hidden. No new .deb was built.
+
+## 1.1.0: data folder, real attachments and a hands-on pass (Claude, 2026-12-20)
+
+The user found CV fields were text, documents could not be seen, and many screens felt rough. They asked for a visible master folder that survives uninstalling and for no encryption of ordinary records. Changes are listed in docs/RELEASE-NOTES-1.1.0.md and the storage design in docs/MIGRATIONS.md (format 8).
+
+Browser checks (real Rust storage through `scripts/ui-bridge.sh` and `npm run dev` with `?bridge=5199`, driven by Playwright with synthetic files in /tmp): Documents add, view (pdf.js rendering checked), links and remove; job form with a saved CV, written cover letter, then uploaded CV and cover letter files on edit; details and history open the viewer; interview prompt for a new job; Calendar add; Academics add and edit with a Files section; Companies; Trash and restore; Privacy save; Analytics; CSV; Gmail; Settings; an 820 px window. 38 jsdom tests and the production build passed.
+
+Native checks: 39 standard Rust tests (including conversion of an encrypted hidden profile, attachments, unlink on replace, file recreation). `scripts/check-migration.sh` ran the real 1.1.0 release app against a seeded 1.0.0 encrypted profile in a disposable keyring: plain SQLite readable by Python, CV in Documents/CVs, snapshot copied to Backups, old profile unchanged. `scripts/check-keyring.sh`, `scripts/check-integrations.sh` (opening a document file with xdg-open), `scripts/check-desktop.sh` and `scripts/check-package.sh` with `--smoke-test` on ApplyTrack_1.1.0_amd64.deb passed.
+
+Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.

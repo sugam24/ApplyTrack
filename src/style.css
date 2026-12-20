@@ -141,7 +141,7 @@ dialog {
 .stats button:hover {
   border-color: var(--accent);
 }
-b {
+.stats b {
   font-size: 30px;
 }
 .tools {
@@ -177,8 +177,8 @@ table {
 }
 td,
 th {
-  padding: 14px;
-  overflow-wrap: anywhere;
+  padding: 12px 10px;
+  overflow-wrap: break-word;
   border-bottom: 1px solid var(--line);
 }
 td select {
@@ -1046,4 +1046,261 @@ button.link:hover {
 .when b,
 .todaylist header nav b {
   font-size: inherit;
+}
+
+/* Attachments, documents and the built-in viewer */
+.inline {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px 14px;
+  margin: 14px 0;
+  min-width: 0;
+}
+legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+.attach select {
+  flex: 1;
+  min-width: 0;
+}
+.attach .chosen,
+.attach .legacy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink);
+  margin: 10px 0 0;
+}
+label.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 550;
+}
+label.button:hover,
+label.button:focus-within {
+  background: var(--wash);
+  color: var(--accent);
+}
+label.button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.segmented label {
+  display: flex;
+  margin: 0;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.segmented label:has(input:checked) {
+  background: var(--accent);
+  color: var(--card);
+}
+.segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+}
+.grid .wide {
+  grid-column: 1 / -1;
+}
+code {
+  font-size: 13px;
+  background: var(--wash);
+  padding: 2px 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.folder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.folder button,
+.attach button {
+  border-color: var(--line);
+}
+.drop {
+  cursor: pointer;
+  gap: 6px;
+  margin: 0;
+}
+.drop:hover,
+.drop.chosen {
+  border-color: var(--accent);
+  background: var(--wash);
+}
+.drop svg {
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+}
+.drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.vault article.doc header {
+  flex-wrap: wrap;
+}
+.vault article.doc p {
+  margin: 6px 0 0;
+}
+.links .options {
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+}
+.links .options label {
+  margin: 0;
+  font-weight: 400;
+}
+.links input[type="search"] {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.danger {
+  background: #b3261e;
+  color: white;
+}
+.danger:hover {
+  background: #8c1d18;
+  color: white;
+}
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-align: left;
+}
+button.link:hover {
+  text-decoration: underline;
+  background: none;
+}
+.overlay.viewer .panel {
+  max-width: 1000px;
+  height: 92vh;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.viewer header {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.viewer header h2 {
+  margin: 0;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+.viewer header button {
+  border-color: var(--line);
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.viewer .sheet {
+  flex: 1;
+  overflow: auto;
+  background: light-dark(#e9eaf0, #12131a);
+  padding: 16px;
+}
+.viewer .pages {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+.viewer canvas,
+.viewer img {
+  max-width: 100%;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+  background: white;
+}
+.viewer .pages canvas {
+  max-width: none;
+}
+.viewer pre {
+  white-space: pre-wrap;
+  background: var(--card);
+  padding: 20px;
+  border-radius: 8px;
+  color: var(--ink);
+}
+.drop b {
+  font-size: 17px;
+}
+[hidden] {
+  display: none !important;
+}
+/* Secondary buttons look like buttons, not plain text. */
+main button:not(.primary, .danger, .link, [aria-current]),
+dialog button:not(.primary, .danger, .link),
+.overlay button:not(.primary, .danger, .link) {
+  border-color: var(--line);
+}
+td button:not(.link) {
+  padding: 6px 10px;
+  font-size: 13px;
+  margin: 2px 0;
+}
+input[type="file"]::file-selector-button {
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 12px;
+  margin-right: 10px;
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+}
+/* Tables keep whole words and scroll sideways on a narrow window. */
+section:has(> table),
+section:has(> .tablewrap) {
+  overflow-x: auto;
+}
+th {
+  white-space: nowrap;
+}
+td:nth-last-child(-n + 2) {
+  white-space: nowrap;
 }
