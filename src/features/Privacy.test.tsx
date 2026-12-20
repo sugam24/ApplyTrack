@@ -46,9 +46,8 @@ it("keeps simulator metadata out of a saved policy and clears stale decisions", 
     once: false,
     metadata: { from: "team@alerts.bank.test", thread: "approved-thread" },
   });
-  fireEvent.change(screen.getByLabelText("Privacy mode"), {
-    target: { value: "Strict" },
-  });
+  fireEvent.click(screen.getByRole("button", { name: /^Privacy mode/ }));
+  fireEvent.click(screen.getByRole("option", { name: /^Strict/ }));
   expect(screen.queryByText("Protected domain")).toBeNull();
   fireEvent.click(screen.getByText("Save rules"));
   await screen.findByText("Privacy rules saved.");
@@ -71,9 +70,8 @@ it("rechecks an unfamiliar sender once and never saves a one-time permission", a
       requests: 1,
     });
   render(<Privacy />);
-  fireEvent.change(await screen.findByLabelText("Example"), {
-    target: { value: "Unknown sender" },
-  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Example/ }));
+  fireEvent.click(screen.getByRole("option", { name: /^Unknown sender/ }));
   fireEvent.click(screen.getByText("Run simulation"));
   fireEvent.click(await screen.findByText("Read once"));
   await screen.findByText("1 mock body request");
@@ -92,9 +90,8 @@ it("blocks sender in the draft until explicitly saved", async () => {
       requests: 0,
     });
   render(<Privacy />);
-  fireEvent.change(await screen.findByLabelText("Example"), {
-    target: { value: "Unknown sender" },
-  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Example/ }));
+  fireEvent.click(screen.getByRole("option", { name: /^Unknown sender/ }));
   fireEvent.click(screen.getByText("Run simulation"));
   fireEvent.click(await screen.findByText("Block sender"));
   fireEvent.click(screen.getByText("Edit exclusions and approvals"));

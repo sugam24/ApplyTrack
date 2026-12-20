@@ -77,7 +77,8 @@ fn main() {
             storage::export_csv,
             storage::document_file,
             desktop::background_mode,
-            desktop::export_calendar
+            desktop::export_calendar,
+            desktop::open_link
         ])
         .build(tauri::generate_context!())
         .expect("Unable to launch ApplyTrack")

@@ -2,6 +2,7 @@ import Papa from "papaparse";
 export const fields: Record<string, string> = {
   jobId: "Job ID",
   url: "Posting URL",
+  website: "Company website",
   location: "Location",
   arrangement: "Remote arrangement",
   employment: "Employment type",
@@ -16,7 +17,7 @@ export const fields: Record<string, string> = {
   deadline: "Deadline",
   followUp: "Follow-up",
   priority: "Priority",
-  tags: "Tags",
+  tags: "Keywords",
   description: "Description",
   notes: "Notes",
 };
@@ -34,7 +35,13 @@ export type Draft = {
   date: string;
   details: Record<string, string>;
 };
-export type Job = Draft & { id: string; deleted: boolean; history: string[] };
+export type Job = Draft & {
+  id: string;
+  deleted: boolean;
+  history: string[];
+  /** Permanent number shown as J1, J2… */
+  serial?: number;
+};
 export const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 export function posting(raw: string) {
   try {
@@ -109,6 +116,8 @@ export function validate(d: Draft) {
   if (!stages.includes(d.status)) return "Unknown status";
   if (d.details.url && !posting(d.details.url))
     return "Use an HTTP or HTTPS posting URL";
+  if (d.details.website && !posting(d.details.website))
+    return "Use an HTTP or HTTPS company website, such as https://example.com";
   if (Object.values(d.details).some((v) => v.length > 50000))
     return "Detail exceeds 50,000 characters";
   for (const date of [d.date, d.details.deadline, d.details.followUp]) {

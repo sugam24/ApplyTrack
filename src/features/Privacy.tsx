@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ShieldCheck, FlaskConical } from "lucide-react";
+import { DateField, Select, opts } from "../ui/controls";
 
 const lists = {
   domains: "Protected domains",
@@ -228,47 +229,35 @@ export default function Privacy({ onSaved }: { onSaved?: () => void } = {}) {
           <div className="grid">
             <label>
               Privacy mode
-              <select
+              <Select
                 value={policy.mode}
-                onChange={(e) =>
-                  update({ mode: e.target.value as Policy["mode"] })
-                }
-              >
-                {Object.keys(modes).map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
+                onChange={(v) => update({ mode: v as Policy["mode"] })}
+                options={opts(Object.keys(modes))}
+              />
             </label>
             <label>
               History range
-              <select
+              <Select
                 value={policy.history}
-                onChange={(e) => update({ history: e.target.value })}
-              >
-                {Object.entries(ranges).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => update({ history: v })}
+                options={Object.entries(ranges).map(([k, v]) => ({ value: k, label: v }))}
+              />
             </label>
           </div>
           {policy.history === "custom" && (
             <div className="grid">
               <label>
                 Start date
-                <input
-                  type="date"
+                <DateField
                   value={policy.start}
-                  onChange={(e) => update({ start: e.target.value })}
+                  onChange={(v) => update({ start: v })}
                 />
               </label>
               <label>
                 End date
-                <input
-                  type="date"
+                <DateField
                   value={policy.end}
-                  onChange={(e) => update({ end: e.target.value })}
+                  onChange={(v) => update({ end: v })}
                 />
               </label>
             </div>
@@ -358,20 +347,17 @@ export default function Privacy({ onSaved }: { onSaved?: () => void } = {}) {
         <fieldset disabled={pending}>
           <label>
             Example
-            <select
+            <Select
               value={fixture}
-              onChange={(e) => {
-                choose(e.target.value);
-                edit(sample(e.target.value));
+              onChange={(v) => {
+                choose(v);
+                edit(sample(v));
                 show(undefined);
                 issue("");
                 tell("");
               }}
-            >
-              {Object.keys(examples).map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
+              options={opts(Object.keys(examples))}
+            />
           </label>
           <p>
             {message.from} · {message.subject}

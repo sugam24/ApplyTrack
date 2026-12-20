@@ -9,7 +9,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import App from "./App";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -19,35 +22,90 @@ beforeEach(() => {
   };
 });
 
-it("adds a sample role and follows the updated count to matching jobs", () => {
-  render(<App />);
+const nav = (name: string) =>
+  fireEvent.click(
+    within(screen.getByRole("navigation", { name: "Main" })).getByRole(
+      "button",
+      { name: new RegExp("^" + name) },
+    ),
+  );
+const show = (name: "Both" | "Academics" | "Professional") =>
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Show" })).getByRole(
+      "radio",
+      { name },
+    ),
+  );
+/** Opens a styled dropdown by its label and picks an option. */
+function pick(label: string, option: string, root: HTMLElement = document.body) {
+  const named = new RegExp("^" + label.replace(/[()+.]/g, "\\$&") + "( |$)");
+  fireEvent.click(within(root).getByRole("button", { name: named }));
+  const list = screen.getByRole("listbox");
+  fireEvent.click(
+    within(list).getByRole("option", { name: new RegExp("^" + option) }),
+  );
+}
+const dialog = (name: string) => screen.getByRole("dialog", { name });
+function fill(label: string, value: string, root: HTMLElement = document.body) {
+  fireEvent.change(within(root).getByLabelText(label), { target: { value } });
+}
+async function closed(name: string) {
+  await waitFor(() => expect(screen.queryByRole("dialog", { name })).toBeNull());
+}
+async function addJob(company: string, role: string, id = "") {
   fireEvent.click(screen.getByRole("button", { name: "Add job" }));
-  fireEvent.change(screen.getByLabelText("Company"), {
-    target: { value: "Example" },
-  });
-  fireEvent.change(screen.getByLabelText("Role"), {
-    target: { value: "Designer" },
-  });
-  fireEvent.click(screen.getByText("Save job"));
-  const status = screen.getByLabelText(
-    "Status for Designer",
-  ) as HTMLSelectElement;
-  expect(status.value).toBe("Applied");
-  fireEvent.change(status, { target: { value: "Interview" } });
-  fireEvent.click(screen.getByText("Overview"));
-  fireEvent.click(screen.getByRole("button", { name: "Interview 1" }));
-  expect(screen.getByText("Example")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Search jobs"), {
-    target: { value: "Other" },
-  });
+  const form = dialog("Add job");
+  fill("Company", company, form);
+  fill("Role", role, form);
+  if (id) fill("Job ID", id, form);
+  fireEvent.click(within(form).getByText("Save job"));
+}
+function jobs() {
+  nav("Applications");
+  show("Professional");
+}
+
+it("adds a role with a J tag, groups its status and filters by group", async () => {
+  render(<App />);
+  jobs();
+  await addJob("Example", "Designer");
+  await closed("Add job");
+  const row = screen.getByText("Designer").closest("tr")!;
+  expect(within(row).getByText("J1")).toBeTruthy();
+  expect(
+    within(row).getByRole("button", { name: "Status for Designer" }).textContent,
+  ).toContain("Applied");
+  pick("Status for Designer", "Rejected", row);
+  const filters = screen.getByRole("group", { name: "Filter by status" });
+  fireEvent.click(within(filters).getByRole("button", { name: /^In progress/ }));
+  expect(screen.queryByText("Designer")).toBeNull();
+  fireEvent.click(within(filters).getByRole("button", { name: /^Rejected/ }));
+  expect(screen.getByText("Designer")).toBeTruthy();
+  fill("Search jobs", "Other");
   expect(screen.getByText("No matching jobs")).toBeTruthy();
 });
+
+it("opens a dashboard tile as a filtered list", async () => {
+  render(<App />);
+  jobs();
+  await addJob("Example", "Designer");
+  await closed("Add job");
+  pick("Status for Designer", "Offer");
+  nav("Dashboard");
+  fireEvent.click(screen.getByRole("button", { name: /^Offers & admits/ }));
+  expect(screen.getByRole("heading", { name: "Applications" })).toBeTruthy();
+  expect(screen.getByText("Designer")).toBeTruthy();
+});
+
 it("remembers the theme across launches", () => {
   render(<App />);
-  fireEvent.click(screen.getByText("Settings"));
-  fireEvent.change(screen.getByLabelText("Appearance"), {
-    target: { value: "Dark" },
-  });
+  nav("Settings");
+  fireEvent.click(
+    within(screen.getByRole("radiogroup", { name: "Appearance" })).getByRole(
+      "radio",
+      { name: "Dark" },
+    ),
+  );
   cleanup();
   expect(
     render(<App />).container.firstElementChild?.getAttribute("data-theme"),
@@ -56,263 +114,227 @@ it("remembers the theme across launches", () => {
 
 it("opens, saves and searches using keyboard shortcuts", async () => {
   render(<App />);
+  jobs();
   const shortcut = (key: string) =>
     fireEvent.keyDown(window, { key, ctrlKey: true });
   shortcut("n");
-  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(dialog("Add job")).toBeTruthy();
   shortcut("Enter");
-  expect(screen.getByRole("dialog")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Company"), {
-    target: { value: "Sample Labs" },
-  });
-  fireEvent.change(screen.getByLabelText("Role"), {
-    target: { value: "Engineer" },
-  });
+  expect(dialog("Add job")).toBeTruthy();
+  fill("Company", "Sample Labs", dialog("Add job"));
+  fill("Role", "Engineer", dialog("Add job"));
   shortcut("Enter");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await closed("Add job");
   expect(screen.getByText("Sample Labs")).toBeTruthy();
-  fireEvent.click(screen.getByText("Settings"));
   shortcut("k");
   await new Promise(requestAnimationFrame);
   expect(document.activeElement).toBe(screen.getByLabelText("Search jobs"));
 });
 
-it("moves jobs to trash and restores their history", () => {
+it("moves jobs to trash and restores their history", async () => {
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
-  fireEvent.change(screen.getByLabelText("Company"), {
-    target: { value: "Sample" },
-  });
-  fireEvent.change(screen.getByLabelText("Role"), {
-    target: { value: "Researcher" },
-  });
-  fireEvent.click(screen.getByText("Save job"));
-  fireEvent.click(screen.getByText("Move to trash"));
-  expect(screen.queryByText("Sample")).toBeNull();
-  fireEvent.click(screen.getByText("Trash"));
+  jobs();
+  await addJob("Sample", "Researcher");
+  await closed("Add job");
+  fireEvent.click(screen.getByText("Researcher"));
+  const panel = dialog("Record details");
+  fireEvent.click(within(panel).getByText("Trash"));
+  await closed("Record details");
+  expect(screen.queryByText("Researcher")).toBeNull();
+  nav("Trash");
   fireEvent.click(screen.getByText("Restore"));
-  fireEvent.click(screen.getByText("Jobs"));
-  expect(screen.getByText("Restored")).toBeTruthy();
-  expect(screen.getByText("Moved to trash")).toBeTruthy();
+  nav("Applications");
+  fireEvent.click(screen.getByText("Researcher"));
+  const history = within(dialog("Record details"));
+  expect(history.getByText("Restored")).toBeTruthy();
+  expect(history.getByText("Moved to trash")).toBeTruthy();
 });
 
-it("groups distinct roles, warns on a repeated ID and permits reapplication", async () => {
+it("groups distinct roles under a company, warns on a repeated ID and permits reapplication", async () => {
   render(<App />);
-  async function add(title: string, id: string, duplicate = false) {
-    fireEvent.click(screen.getByRole("button", { name: "Add job" }));
-    for (const [key, value] of [
-      ["Company", "Sample Co"],
-      ["Role", title],
-      ["Job ID", id],
-    ])
-      fireEvent.change(screen.getByLabelText(key), { target: { value } });
-    fireEvent.click(screen.getByText("Save job"));
-    if (duplicate) {
-      expect(screen.getByRole("alert").textContent).toContain(
-        "Matching job ID",
-      );
-      fireEvent.click(screen.getByText("Save anyway"));
-    }
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  }
-  await add("Analyst", "01");
-  await add("Researcher", "02");
-  await add("Analyst", "01", true);
-  fireEvent.click(screen.getByText("Companies"));
+  jobs();
+  await addJob("Sample Co", "Analyst", "01");
+  await closed("Add job");
+  await addJob("Sample Co", "Researcher", "02");
+  await closed("Add job");
+  await addJob("Sample Co", "Analyst", "01");
+  expect(screen.getByRole("alert").textContent).toContain("Matching job ID");
+  fireEvent.click(screen.getByText("Save anyway"));
+  await closed("Add job");
+  expect(screen.getByText("J3")).toBeTruthy();
+  nav("Organizations");
+  expect(screen.getByText("3 roles")).toBeTruthy();
   fireEvent.click(screen.getByText("3 roles"));
-  expect(screen.getAllByText("Edit")).toHaveLength(3);
-  fireEvent.click(screen.getAllByText("Edit")[0]);
-  expect((screen.getByLabelText("Job ID") as HTMLInputElement).value).toBe(
-    "01",
-  );
-  fireEvent.change(screen.getByLabelText("Job ID"), {
-    target: { value: "03" },
-  });
-  fireEvent.click(screen.getByText("Save changes"));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByText("03")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Applications" })).toBeTruthy();
+  expect(screen.getAllByText("Analyst")).toHaveLength(2);
+  fireEvent.click(screen.getByText("J1"));
+  fireEvent.click(within(dialog("Record details")).getByText("Edit"));
+  const form = dialog("Edit job");
+  expect((within(form).getByLabelText("Job ID") as HTMLInputElement).value).toBe("01");
+  fill("Job ID", "03", form);
+  fireEvent.click(within(form).getByText("Save changes"));
+  await closed("Edit job");
+  fireEvent.click(screen.getByText("J1"));
+  expect(within(dialog("Record details")).getByText("03")).toBeTruthy();
 });
 
 it("previews a mapped CSV, skips invalid and duplicate rows and imports selected jobs", async () => {
   render(<App />);
-  fireEvent.click(screen.getByText("CSV"));
+  nav("Import & export");
   const text = async () =>
     "Company,Position,Job ID,Status\nTest,Developer,42,Applied\nTest,Developer,42,Applied\nTest,Intern,43,Unrecognized";
   fireEvent.change(screen.getByLabelText("Choose CSV"), {
     target: { files: [{ text, size: 120 }] },
   });
   await screen.findByText("Map columns");
-  fireEvent.change(screen.getByRole("combobox", { name: "Role" }), {
-    target: { value: "1" },
-  });
+  pick("Role", "2\\. Position");
   expect(screen.getByText(/Matching job ID/)).toBeTruthy();
   expect(screen.getByText("Unknown status")).toBeTruthy();
   fireEvent.click(screen.getByText("Import 1 job"));
   expect(await screen.findByText("Developer")).toBeTruthy();
-  expect(screen.getAllByText("Edit")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Applications" })).toBeTruthy();
 });
 
-it("links five professors to a PhD, edits its checklist and tracks an independent award", async () => {
+it("links professors and a university to a program, keeps papers and an SOP, and archives an award", async () => {
   render(<App />);
-  const click = (text: string | RegExp) =>
-    fireEvent.click(screen.getByText(text));
-  const fill = (label: string, value: string) =>
-    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText(label), {
-      target: { value },
-    });
+  nav("Applications");
+  show("Academics");
+  const segment = (name: RegExp) =>
+    fireEvent.click(
+      within(screen.getByRole("radiogroup", { name: "Academic records" })).getByRole("radio", { name }),
+    );
   async function save(kind: string) {
-    click("Save " + kind);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(within(dialog("Academic record")).getByText("Save " + kind));
+    await closed("Academic record");
   }
-  click("Academics");
-  click("Add university");
-  fill("University name", "Example College");
-  await save("university");
-  click(/^Professors ·/);
-  for (let i = 1; i <= 5; i++) {
-    click("Add professor");
-    fill("Professor name", "Faculty " + i);
+  segment(/^Professors/);
+  for (let i = 1; i <= 3; i++) {
+    fireEvent.click(screen.getByRole("button", { name: "Add professor" }));
+    const form = dialog("Academic record");
+    fill("Professor name", "Faculty " + i, form);
     if (i === 1) {
-      fill("Stage", "Interested");
-      fill("Funding", "Unknown");
-      click(/Log communication/);
-      fill("Contact date", "2026-12-12");
-      fill("Contact type", "Reply");
+      pick("University (optional)", "\\+ Add a new university", form);
+      fill("New university name", "Example College", form);
+      pick("Its country", "United States", form);
+      fireEvent.click(within(form).getByText(/Log an email or meeting/));
+      fill("Summary", "Asked about openings", form);
     }
     await save("professor");
   }
-  expect(screen.getByText(/Last reply 2026-12-12/)).toBeTruthy();
-  click(/^PhD applications ·/);
-  click("Add PhD application");
-  fill("Program name", "Physics");
-  const university = screen.getByLabelText("University") as HTMLSelectElement;
-  fill("University", university.options[1].value);
-  for (let i = 1; i <= 5; i++)
-    fireEvent.click(screen.getByLabelText(new RegExp("Faculty " + i)));
-  click(/Add checklist item/);
-  fill("Item 1", "Transcript");
-  click(/Add recommender/);
-  fill("Recommender", "Dr Sample");
-  fill("Invited", "2026-10-01");
-  await save("PhD application");
-  expect(screen.getAllByText(/^Faculty /)).toHaveLength(5);
-  click(/Checklist ·/);
-  fireEvent.click(screen.getByLabelText("Transcript"));
-  expect(screen.getByText(/1\/1 complete/)).toBeTruthy();
-  click("View and edit");
-  expect((screen.getByLabelText("Invited") as HTMLInputElement).value).toBe(
-    "2026-10-01",
+  expect(screen.getByText("A4")).toBeTruthy();
+  segment(/^Programs/);
+  fireEvent.click(screen.getByRole("button", { name: "Add program" }));
+  let form = dialog("Academic record");
+  fill("Program name", "PhD in Physics", form);
+  pick("University", "Example College", form);
+  fireEvent.click(
+    within(within(form).getByRole("radiogroup", { name: "Degree" })).getByRole("radio", { name: "PhD" }),
   );
-  await save("PhD application");
-  click(/^Scholarships ·/);
-  click("Add scholarship");
-  fill("Award name", "Independent Award");
-  fill("Deadline", "2027-05-01");
+  for (let i = 1; i <= 3; i++) pick("Link professor", "Faculty " + i, form);
+  fireEvent.click(within(form).getByText(/Add checklist item/));
+  fill("Item 1", "Transcript", form);
+  fireEvent.click(within(form).getByText(/Add paper or link/));
+  fill("Title", "Paper on lattices", form);
+  fill("Web address", "example.org/paper", form);
+  fireEvent.click(within(form).getByText(/Add statement of purpose/));
+  fill("Statement text", "Why I want to study physics", form);
+  await save("program");
+  fireEvent.click(screen.getByText("PhD in Physics"));
+  const panel = within(dialog("Record details"));
+  expect(panel.getAllByText(/^Faculty /)).toHaveLength(3);
+  expect(panel.getByText("Paper on lattices")).toBeTruthy();
+  expect(panel.getByText(/Example College · United States/)).toBeTruthy();
+  fireEvent.click(panel.getByLabelText("Transcript"));
+  expect(panel.getByText(/1\/1/)).toBeTruthy();
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+  await closed("Record details");
+  segment(/^Scholarships/);
+  fireEvent.click(screen.getByRole("button", { name: "Add scholarship" }));
+  form = dialog("Academic record");
+  fill("Award name", "Independent Award", form);
   await save("scholarship");
   expect(screen.getByText("Independent Award")).toBeTruthy();
-  expect(screen.queryByText("Physics")).toBeNull();
-  click("Archive");
-  fireEvent.click(screen.getByLabelText("Archived"));
-  click("Restore");
-  fireEvent.click(screen.getByLabelText("Archived"));
+  expect(screen.queryByText("PhD in Physics")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Actions for Independent Award" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+  await waitFor(() => expect(screen.queryByText("Independent Award")).toBeNull());
+  nav("Trash");
+  fireEvent.click(screen.getByText("Restore"));
+  nav("Applications");
+  segment(/^Scholarships/);
   expect(screen.getByText("Independent Award")).toBeTruthy();
-}, 15000);
+}, 20000);
 
-it("drills into a dashboard count, completes, reopens and deletes a task and navigates calendar views", async () => {
+it("completes, reopens and deletes a task and switches calendar views", async () => {
   render(<App />);
-  fireEvent.click(screen.getByText("Calendar"));
-  fireEvent.click(screen.getByText("+ Add"));
-  const form = screen.getByRole("region", { name: "New item" });
-  fireEvent.change(within(form).getByLabelText("Title"), {
-    target: { value: "Prepare transcript" },
-  });
-  fireEvent.change(within(form).getByLabelText("Notes"), {
-    target: { value: "Certified copy" },
-  });
+  nav("Calendar");
+  fireEvent.click(screen.getByText("Add task, interview or deadline"));
+  const form = dialog("New item");
+  fill("Title", "Prepare transcript", form);
+  fill("Notes", "Certified copy", form);
   fireEvent.click(within(form).getByText("Save"));
-  await screen.findByText("Prepare transcript");
-  fireEvent.click(screen.getByText("Overview"));
+  await closed("New item");
+  nav("Dashboard");
   expect(screen.getByRole("heading", { name: "Today" })).toBeTruthy();
   expect(screen.getByText("Prepare transcript")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /1 Today/ }));
-  expect(screen.getByText("Prepare transcript")).toBeTruthy();
-  fireEvent.click(screen.getByText("Done"));
-  expect(screen.queryByText("Prepare transcript")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Filter agenda"), {
-    target: { value: "Completed" },
-  });
-  fireEvent.click(screen.getByText("Prepare transcript"));
-  expect(screen.getByText("Certified copy")).toBeTruthy();
-  const panel = screen.getByRole("region", { name: "Item details" });
-  fireEvent.click(within(panel).getByText("Reopen"));
+  expect(screen.getByRole("heading", { name: "Calendar" })).toBeTruthy();
+  expect(screen.getAllByText("Prepare transcript").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getAllByText("Done")[0]);
+  const filter = within(screen.getByRole("group", { name: "Filter agenda" }));
+  fireEvent.click(filter.getByRole("button", { name: /^Completed/ }));
+  fireEvent.click(screen.getAllByText("Prepare transcript")[0]);
+  const panel = within(dialog("Item details"));
+  expect(panel.getByText("Certified copy")).toBeTruthy();
+  fireEvent.click(panel.getByText("Reopen"));
   window.confirm = () => true;
-  fireEvent.click(within(panel).getByText("Delete"));
-  await waitFor(() =>
-    expect(screen.queryByText("Prepare transcript")).toBeNull(),
-  );
-  fireEvent.change(screen.getByLabelText("Filter agenda"), {
-    target: { value: "" },
-  });
-  expect(screen.queryByText("Prepare transcript")).toBeNull();
-  fireEvent.click(screen.getByText("Week"));
+  fireEvent.click(panel.getByText("Delete"));
+  await waitFor(() => expect(screen.queryByText("Prepare transcript")).toBeNull());
+  const views = within(screen.getByRole("radiogroup", { name: "Calendar view" }));
+  fireEvent.click(views.getByRole("radio", { name: "Week" }));
   expect(screen.getByText("All day")).toBeTruthy();
   expect(screen.getByText("07:00")).toBeTruthy();
-  fireEvent.click(screen.getByText("Month"));
-  expect(screen.getByText("Sun")).toBeTruthy();
+  fireEvent.click(views.getByRole("radio", { name: "Month" }));
+  expect(screen.getAllByText("Sun").length).toBeGreaterThan(0);
+  fireEvent.click(views.getByRole("radio", { name: "Year" }));
+  expect(screen.getByText("January")).toBeTruthy();
 });
+
 it("offers to schedule the interview when a job reaches the interview stage", async () => {
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
-  fireEvent.change(screen.getByLabelText("Company"), {
-    target: { value: "Northwind" },
-  });
-  fireEvent.change(screen.getByLabelText("Role"), {
-    target: { value: "Analyst" },
-  });
-  fireEvent.click(screen.getByText("Save job"));
-  fireEvent.change(screen.getByLabelText("Status for Analyst"), {
-    target: { value: "Interview" },
-  });
-  const prompt = screen.getByRole("dialog", { name: "Schedule interview" });
+  jobs();
+  await addJob("Northwind", "Analyst");
+  await closed("Add job");
+  pick("Status for Analyst", "Interview");
+  const prompt = dialog("Schedule interview");
   const later = new Date(Date.now() + 3 * 86400000);
   const date = new Date(later.getTime() - later.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 10);
-  fireEvent.change(within(prompt).getByLabelText("Date"), {
-    target: { value: date },
-  });
-  fireEvent.change(within(prompt).getByLabelText(/^Time/), {
+  fill("Date", date, prompt);
+  fireEvent.change(within(prompt).getByRole("textbox", { name: "Time" }), {
     target: { value: "10:30" },
   });
-  fireEvent.change(within(prompt).getByLabelText("Where (link or place)"), {
-    target: { value: "Video call" },
-  });
+  fireEvent.blur(within(prompt).getByRole("textbox", { name: "Time" }));
+  fill("Where (link or place)", "Video call", prompt);
   fireEvent.click(within(prompt).getByText("Save"));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Schedule interview" }),
-    ).toBeNull(),
-  );
-  fireEvent.click(screen.getByText("Calendar"));
-  expect(screen.getByText("Interview · Northwind · Analyst")).toBeTruthy();
+  await closed("Schedule interview");
+  nav("Calendar");
+  expect(screen.getAllByText("Interview · Northwind · Analyst").length).toBeGreaterThan(0);
   // Moving to Final interview with an interview already planned asks nothing.
-  fireEvent.click(screen.getByText("Jobs"));
-  fireEvent.change(screen.getByLabelText("Status for Analyst"), {
-    target: { value: "Final interview" },
-  });
-  expect(
-    screen.queryByRole("dialog", { name: "Schedule interview" }),
-  ).toBeNull();
+  nav("Applications");
+  pick("Status for Analyst", "Final interview");
+  expect(screen.queryByRole("dialog", { name: "Schedule interview" })).toBeNull();
 });
-it("navigates to analytics and exposes a keyboard focus target and text preference", () => {
+
+it("navigates to insights and exposes a keyboard focus target and text preference", () => {
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Analytics" }));
+  nav("Insights");
   expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: "Analytics" }),
+    screen.getByRole("heading", { name: "Insights" }),
   );
-  expect(screen.getAllByText("No records in this cohort.")).toHaveLength(4);
-  fireEvent.click(screen.getByText("Settings"));
-  fireEvent.click(screen.getByLabelText("Larger text"));
+  nav("Settings");
+  fireEvent.click(screen.getByRole("switch", { name: /Larger text/ }));
   expect(document.querySelector(".shell")?.getAttribute("data-large")).toBe(
     "true",
   );

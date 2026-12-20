@@ -1,0 +1,890 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BriefcaseBusiness,
+  CalendarPlus,
+  Globe,
+  Inbox,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  ArrowDown,
+  ArrowUp,
+} from "lucide-react";
+import {
+  fields,
+  indexJobs,
+  norm,
+  validate,
+  stages,
+  type Draft,
+  type Job,
+} from "./jobs";
+import Attach, { choiceValue, describe, parseChoice, type Choice } from "./Attach";
+import { encode, type Doc } from "./Vault";
+import {
+  QUIET_DAYS,
+  groupOf,
+  groupHints,
+  groups,
+  historyDate,
+  jobTag,
+  lastUpdate,
+  quietDays,
+  type Group,
+} from "./status";
+import {
+  GroupBadge,
+  LinkOut,
+  StatusSelect,
+  Tag,
+  groupColor,
+  useApp,
+  webAddress,
+  type Preset,
+} from "../app/context";
+import {
+  Chips,
+  DateField,
+  Field,
+  Menu,
+  Modal,
+  Select,
+  niceDate,
+  opts,
+  todayIso,
+} from "../ui/controls";
+import { blank } from "./Planner";
+
+type Sort = { key: string; up: boolean };
+const sorters: Record<string, (a: Job, b: Job) => number> = {
+  tag: (a, b) => (a.serial ?? 0) - (b.serial ?? 0),
+  company: (a, b) => a.company.localeCompare(b.company),
+  role: (a, b) => a.title.localeCompare(b.title),
+  status: (a, b) => stages.indexOf(a.status) - stages.indexOf(b.status),
+  applied: (a, b) => (a.date || "").localeCompare(b.date || ""),
+  updated: (a, b) => lastUpdate(a).localeCompare(lastUpdate(b)),
+};
+
+/** Websites people already saved, by company. */
+export function companySites(jobs: Job[]) {
+  const sites = new Map<string, string>();
+  for (const j of jobs)
+    if (j.details.website && !sites.has(norm(j.company)))
+      sites.set(norm(j.company), j.details.website);
+  return sites;
+}
+
+export default function JobsPage({ preset }: { preset: Preset }) {
+  const app = useApp();
+  const { jobs, busy, now } = app;
+  const active = jobs.filter((j) => !j.deleted);
+  const [query, search] = useState(preset.query ?? "");
+  const [group, setGroup] = useState(preset.group ?? "");
+  const [sort, setSort] = useState<Sort>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("jobSort") || "") as Sort;
+    } catch {
+      return { key: "tag", up: false };
+    }
+  });
+  const [selected, pick] = useState<string[]>([]);
+  const [limit, show] = useState(100);
+  useEffect(() => {
+    pick([]);
+    show(100);
+  }, [query, group]);
+  const sites = companySites(active);
+  const needle = query.trim().toLowerCase();
+  const searched = active.filter((j) =>
+    [jobTag(j), j.company, j.title, ...Object.values(j.details)]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle),
+  );
+  const count = (g: string) =>
+    searched.filter((j) =>
+      g === "quiet" ? quietDays(j, now) : !g || groupOf("Job", j.status) === g,
+    ).length;
+  const shown = searched.filter((j) =>
+    group === "quiet"
+      ? quietDays(j, now)
+      : !group || groupOf("Job", j.status) === group,
+  );
+  shown.sort(sorters[sort.key] ?? sorters.tag);
+  if (!sort.up) shown.reverse();
+  function sortBy(key: string) {
+    const next = { key, up: sort.key === key ? !sort.up : key === "company" || key === "role" };
+    setSort(next);
+    localStorage.setItem("jobSort", JSON.stringify(next));
+  }
+  const head = (key: string, label: string) => (
+    <th aria-sort={sort.key === key ? (sort.up ? "ascending" : "descending") : undefined}>
+      <button type="button" className="sorter" onClick={() => sortBy(key)}>
+        {label}
+        {sort.key === key && (sort.up ? <ArrowUp /> : <ArrowDown />)}
+      </button>
+    </th>
+  );
+  const visible = shown.slice(0, limit);
+  const all = visible.length > 0 && visible.every((j) => selected.includes(j.id));
+  const [bulk, setBulk] = useState("");
+  return (
+    <>
+      <div className="toolbar">
+        <div className="searchbox">
+          <Search />
+          <input
+            id="page-search"
+            aria-label="Search jobs"
+            placeholder="Search company, role, tag or notes"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <kbd>Ctrl K</kbd>
+        </div>
+        <button id="add-record" className="primary" disabled={busy} onClick={() => app.editJob()}>
+          <Plus /> Add job
+        </button>
+      </div>
+      <Chips
+        label="Filter by status"
+        value={group}
+        onChange={setGroup}
+        options={[
+          { value: "", label: "All", count: count("") },
+          ...groups.map((g) => ({
+            value: g,
+            label: g,
+            count: count(g),
+            color: groupColor[g],
+            hint: groupHints[g],
+          })),
+          {
+            value: "quiet",
+            label: `Waiting ${QUIET_DAYS}+ days`,
+            count: count("quiet"),
+            color: "var(--g-noreply)",
+            hint: "Sent, still in progress, and nothing has changed for a month",
+          },
+        ]}
+      />
+      {selected.length > 0 && (
+        <div className="bulkbar" role="region" aria-label="Selected jobs">
+          <b>{selected.length} selected</b>
+          <Select
+            label="New status for selected jobs"
+            value={bulk}
+            placeholder="Set status…"
+            options={stages.map((s) => ({
+              value: s,
+              label: s,
+              group: groupOf("Job", s),
+              dot: groupColor[groupOf("Job", s)],
+            }))}
+            onChange={async (s) => {
+              setBulk(s);
+              if (await app.bulkStatus(selected, s)) pick([]);
+              setBulk("");
+            }}
+          />
+          <button
+            disabled={busy}
+            onClick={() => {
+              for (const id of selected) {
+                const j = active.find((x) => x.id === id);
+                if (j) app.trashJob(j, true);
+              }
+              pick([]);
+            }}
+          >
+            <Trash2 /> Move to trash
+          </button>
+          <button onClick={() => pick([])}>Clear selection</button>
+        </div>
+      )}
+      {shown.length ? (
+        <div className="tablewrap">
+          <table className="records">
+            <thead>
+              <tr>
+                <th className="check">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all shown jobs"
+                    checked={all}
+                    onChange={(e) => pick(e.target.checked ? visible.map((j) => j.id) : [])}
+                  />
+                </th>
+                {head("tag", "Tag")}
+                {head("company", "Company")}
+                {head("role", "Role")}
+                {head("status", "Status")}
+                {head("applied", "Applied")}
+                {head("updated", "Updated")}
+                <th className="actions">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((j) => {
+                const quiet = quietDays(j, now);
+                const site = j.details.website || sites.get(norm(j.company));
+                return (
+                  <tr key={j.id} onClick={() => app.openRecord(j.id)} className="clickable">
+                    <td className="check" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${j.company} · ${j.title}`}
+                        checked={selected.includes(j.id)}
+                        onChange={(e) =>
+                          pick(
+                            e.target.checked
+                              ? [...selected, j.id]
+                              : selected.filter((id) => id !== j.id),
+                          )
+                        }
+                      />
+                    </td>
+                    <td>
+                      <Tag value={jobTag(j)} track="professional" />
+                    </td>
+                    <td>
+                      <div className="cellmain">
+                        <b>{j.company}</b>
+                        {site && <LinkOut url={site}><Globe /></LinkOut>}
+                      </div>
+                      {j.details.location && <small>{j.details.location}</small>}
+                    </td>
+                    <td>
+                      <div className="cellmain">{j.title}</div>
+                      {j.details.employment && <small>{j.details.employment}</small>}
+                    </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <StatusSelect
+                        kind="Job"
+                        label={"Status for " + j.title}
+                        value={j.status}
+                        disabled={busy}
+                        onChange={(s) => app.setJobStatus(j, s)}
+                      />
+                      {quiet > 0 && <small className="warn">No change for {quiet} days</small>}
+                    </td>
+                    <td className="nowrap">{j.date ? niceDate(j.date) : "—"}</td>
+                    <td className="nowrap muted">{lastUpdate(j) ? niceDate(lastUpdate(j)) : "—"}</td>
+                    <td className="actions" onClick={(e) => e.stopPropagation()}>
+                      <Menu
+                        label={"Actions for " + j.company + " · " + j.title}
+                        disabled={busy}
+                        items={[
+                          { label: "Open", onClick: () => app.openRecord(j.id) },
+                          { label: "Edit", onClick: () => app.editJob(j) },
+                          {
+                            label: "Schedule interview or follow-up",
+                            onClick: () =>
+                              app.schedule(
+                                blank(todayIso(), "", {
+                                  target: j.id,
+                                  title: "Follow up · " + j.company,
+                                }),
+                              ),
+                          },
+                          {
+                            label: "Mark as no reply",
+                            hidden: groupOf("Job", j.status) !== "In progress",
+                            onClick: () => app.setJobStatus(j, "No response"),
+                          },
+                          { label: "Move to trash", danger: true, onClick: () => app.trashJob(j, true) },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {shown.length > limit && (
+            <button className="more" onClick={() => show(limit + 100)}>
+              Show more · {limit} of {shown.length}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="empty">
+          <BriefcaseBusiness />
+          <h2>{active.length ? "No matching jobs" : "No jobs yet"}</h2>
+          {active.length ? (
+            <button
+              onClick={() => {
+                search("");
+                setGroup("");
+              }}
+            >
+              Clear filters
+            </button>
+          ) : (
+            <p>Add the first role you applied for. Press Ctrl + N any time.</p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ---------- job details panel ---------- */
+
+export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
+  const app = useApp();
+  const { docs, plan, busy, now } = app;
+  const quiet = quietDays(job, now);
+  const site = job.details.website || companySites(app.jobs).get(norm(job.company));
+  const linkedDocs = docs.filter((d) => d.links.includes(job.id));
+  const tasks = plan.tasks.filter((t) => t.target === job.id);
+  const d = job.details;
+  const facts: [string, string][] = (
+    [
+      ["Applied", job.date ? niceDate(job.date) : ""],
+      ["Location", d.location],
+      ["Work style", d.arrangement],
+      ["Employment", d.employment],
+      ["Salary", [d.salary, d.currency].filter(Boolean).join(" ")],
+      ["Deadline", d.deadline ? niceDate(d.deadline) : ""],
+      ["Follow-up", d.followUp ? niceDate(d.followUp) : ""],
+      ["Source", d.source],
+      ["Referral", d.referral],
+      ["Recruiter", d.recruiter],
+      ["Sponsorship", d.sponsorship],
+      ["Priority", d.priority],
+      ["Job ID", d.jobId],
+      ["Keywords", d.tags],
+    ] as [string, string][]
+  ).filter(([, v]) => v);
+  const cv = d.cv ? docs.find((x) => "doc:" + x.digest === d.cv) : undefined;
+  const cover = d.cover?.startsWith("doc:")
+    ? docs.find((x) => "doc:" + x.digest === d.cover)
+    : undefined;
+  return (
+    <div className="panelbody">
+      <div className="panelhead">
+        <Tag value={jobTag(job)} track="professional" />
+        <div>
+          <h3>{job.title}</h3>
+          <p>
+            {job.company}
+            {site && (
+              <>
+                {" · "}
+                <LinkOut url={site} />
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+      <div className="panelactions">
+        {job.deleted ? (
+          <GroupBadge kind="Job" status={job.status} />
+        ) : (
+          <StatusSelect
+            kind="Job"
+            label={"Status for " + job.title}
+            value={job.status}
+            disabled={busy}
+            onChange={(s) => app.setJobStatus(job, s)}
+          />
+        )}
+        {!job.deleted && (
+          <>
+            <button disabled={busy} onClick={() => { onClose(); app.editJob(job); }}>
+              <Pencil /> Edit
+            </button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                app.schedule(blank(todayIso(), "", { target: job.id, title: "Follow up · " + job.company }))
+              }
+            >
+              <CalendarPlus /> Schedule
+            </button>
+          </>
+        )}
+        <button
+          disabled={busy}
+          className={job.deleted ? "" : "danger ghosted"}
+          onClick={() => {
+            app.trashJob(job, !job.deleted);
+            onClose();
+          }}
+        >
+          {job.deleted ? "Restore" : <><Trash2 /> Trash</>}
+        </button>
+      </div>
+      {quiet > 0 && (
+        <div className="callout warn">
+          Nothing has changed for {quiet} days. If they never answered, mark it so it counts as no reply.
+          <button disabled={busy} onClick={() => app.setJobStatus(job, "No response")}>
+            Mark as no reply
+          </button>
+        </div>
+      )}
+      {d.url && (
+        <p className="row">
+          <span className="k">Posting</span> <LinkOut url={d.url} />
+        </p>
+      )}
+      {facts.length > 0 && (
+        <dl className="facts">
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <h4>What you sent</h4>
+      <ul className="doclist">
+        <li>
+          <span className="k">CV</span>
+          {cv ? (
+            <button className="link" onClick={() => app.view(cv)}>{cv.filename}</button>
+          ) : d.cv ? (
+            describe(d.cv, docs)
+          ) : (
+            <span className="muted">Not recorded</span>
+          )}
+        </li>
+        <li>
+          <span className="k">Cover letter</span>
+          {cover ? (
+            <button className="link" onClick={() => app.view(cover)}>{cover.filename}</button>
+          ) : d.cover ? (
+            <details>
+              <summary>Written letter</summary>
+              <p className="prose">{d.cover}</p>
+            </details>
+          ) : (
+            <span className="muted">Not recorded</span>
+          )}
+        </li>
+        {linkedDocs
+          .filter((x) => x !== cv && x !== cover)
+          .map((x) => (
+            <li key={x.digest}>
+              <span className="k">{x.category}</span>
+              <button className="link" onClick={() => app.view(x)}>{x.filename}</button>
+            </li>
+          ))}
+      </ul>
+      {(d.description || d.notes) && (
+        <>
+          <h4>Notes</h4>
+          {d.notes && <p className="prose">{d.notes}</p>}
+          {d.description && (
+            <details>
+              <summary>Job description</summary>
+              <p className="prose">{d.description}</p>
+            </details>
+          )}
+        </>
+      )}
+      {tasks.length > 0 && (
+        <>
+          <h4>In the calendar</h4>
+          <ul className="timeline">
+            {tasks.map((t) => (
+              <li key={t.id}>
+                <time>{niceDate(t.due.slice(0, 10))}</time>
+                <span>
+                  {t.kind} · {t.title}
+                  {plan.marks[t.id] === "done" && " · done"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h4>History</h4>
+      <ul className="timeline">
+        {job.history.map((h, i) => {
+          const date = historyDate(h);
+          const text = h.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC · /, "");
+          return (
+            <li key={i}>
+              {date && <time>{niceDate(date)}</time>}
+              <span>{text}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/* ---------- add and edit ---------- */
+
+const choices: Record<string, string[]> = {
+  arrangement: ["On-site", "Hybrid", "Remote"],
+  employment: ["Full-time", "Part-time", "Internship", "Contract", "Freelance", "Temporary"],
+  priority: ["High", "Normal", "Low"],
+  sponsorship: ["Not needed", "Needed", "Offered", "Not offered", "Unknown"],
+};
+const withCurrent = (list: string[], v?: string) =>
+  v && !list.includes(v) ? [...list, v] : list;
+
+export function JobForm({
+  open,
+  job,
+  company: presetCompany,
+  onClose,
+  save,
+  error,
+}: {
+  open: boolean;
+  job?: Job;
+  company?: string;
+  onClose: () => void;
+  save: (
+    draft: Draft,
+    id: string | undefined,
+    uploads: { field: string; filename: string; encoded: string }[],
+  ) => Promise<boolean>;
+  error: string;
+}) {
+  const app = useApp();
+  const { busy, native, docs, jobs } = app;
+  const [status, setStatus] = useState(job?.status ?? "Applied");
+  const [sel, setSel] = useState<Record<string, string>>({});
+  const [warning, warn] = useState("");
+  const [problem, report] = useState("");
+  const [hint, suggest] = useState("");
+  const [round, reset] = useState(0);
+  const files = useRef<Record<string, Choice>>({});
+  const form = useRef<HTMLFormElement>(null);
+  const website = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    setStatus(job?.status ?? "Applied");
+    setSel(Object.fromEntries(Object.keys(choices).map((k) => [k, job?.details[k] ?? ""])));
+    files.current = { cv: parseChoice(job?.details.cv), cover: parseChoice(job?.details.cover) };
+    warn("");
+    report("");
+    suggest("");
+    reset((n) => n + 1);
+  }, [open, job]);
+  const active = jobs.filter((j) => !j.deleted);
+  const sites = useMemo(() => companySites(active), [active]);
+  const companies = [...new Map(active.map((j) => [norm(j.company), j.company])).values()];
+  const startCompany = job?.company ?? presetCompany ?? "";
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const field = (k: string) => String(data.get(k) ?? "").trim();
+    const another = (e.nativeEvent as SubmitEvent).submitter?.id === "another";
+    const draft: Draft = {
+      company: field("company"),
+      title: field("title"),
+      status,
+      date: ["Saved", "Preparing"].includes(status) ? "" : field("date"),
+      details: {},
+    };
+    for (const k of Object.keys(fields)) {
+      if (k === "cv" || k === "cover") continue;
+      let v = k in choices ? sel[k] ?? "" : field(k);
+      if (k === "url" || k === "website") v = webAddress(v);
+      if (v) draft.details[k] = v;
+    }
+    const uploads: { field: string; filename: string; encoded: string }[] = [];
+    for (const k of ["cv", "cover"]) {
+      const c = files.current[k] ?? { mode: "none" };
+      if (c.mode === "file") {
+        if (native) uploads.push({ field: k, filename: c.file.name, encoded: await encode(c.file) });
+        else draft.details[k] = c.file.name;
+      } else if (choiceValue(c)) draft.details[k] = choiceValue(c);
+    }
+    const err = validate(draft);
+    if (err) {
+      report(err);
+      return;
+    }
+    const match = indexJobs(active.filter((j) => j.id !== job?.id))(draft);
+    if (match.duplicate && warning !== match.text) {
+      warn(match.text);
+      return;
+    }
+    if (!(await save(draft, job?.id, uploads))) return;
+    if (another) {
+      files.current = {};
+      setStatus("Applied");
+      setSel({});
+      warn("");
+      suggest("");
+      reset((n) => n + 1);
+      form.current?.closest("dialog")?.querySelector(".modalbody")?.scrollTo?.(0, 0);
+    } else onClose();
+  }
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      wide
+      title={job ? `Edit ${jobTag(job)} · ${job.company}` : "Add job"}
+      label={job ? "Edit job" : "Add job"}
+    >
+      <form
+        ref={form}
+        key={round}
+        className="recordform"
+        onSubmit={submit}
+        onChange={(e) => {
+          const data = new FormData(e.currentTarget);
+          const role = norm(String(data.get("title") ?? ""));
+          const employer = norm(String(data.get("company") ?? ""));
+          const similar = active.find(
+            (j) =>
+              j.id !== job?.id &&
+              norm(j.company) === employer &&
+              role.length >= 3 &&
+              (norm(j.title).includes(role) || role.includes(norm(j.title))),
+          );
+          suggest(similar ? `You already have ${jobTag(similar)} · ${similar.title} (${similar.status}) here.` : "");
+          warn("");
+          report("");
+        }}
+      >
+        <section className="formsec">
+          <h3>Role</h3>
+          <div className="grid">
+            <Field label="Company">
+              <input
+                name="company"
+                list="known-companies"
+                defaultValue={startCompany}
+                maxLength={250}
+                required
+                pattern=".*\S.*"
+                autoFocus
+                onBlur={(e) => {
+                  const known = sites.get(norm(e.target.value));
+                  if (known && website.current && !website.current.value) website.current.value = known;
+                }}
+              />
+            </Field>
+            <Field label="Role">
+              <input name="title" defaultValue={job?.title} maxLength={250} required pattern=".*\S.*" />
+            </Field>
+            <Field label="Status">
+              <Select
+                value={status}
+                options={stages.map((s) => ({
+                  value: s,
+                  label: s,
+                  group: groupOf("Job", s),
+                  dot: groupColor[groupOf("Job", s) as Group],
+                }))}
+                onChange={setStatus}
+                searchable={false}
+              />
+            </Field>
+            {!["Saved", "Preparing"].includes(status) && (
+              <Field label="Applied on">
+                <DateField name="date" value={job?.date || todayIso()} clearable={false} />
+              </Field>
+            )}
+            <Field label="Location">
+              <input name="location" defaultValue={job?.details.location} placeholder="City, country or Remote" />
+            </Field>
+            <Field label="Work style">
+              <Select
+                value={sel.arrangement ?? ""}
+                placeholder="Not set"
+                options={[{ value: "", label: "Not set" }, ...opts(withCurrent(choices.arrangement, job?.details.arrangement))]}
+                onChange={(v) => setSel({ ...sel, arrangement: v })}
+              />
+            </Field>
+          </div>
+          <datalist id="known-companies">
+            {companies.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </section>
+        <section className="formsec">
+          <h3>Links</h3>
+          <div className="grid">
+            <Field label="Posting URL" hint="The job advert">
+              <input name="url" defaultValue={job?.details.url} placeholder="https://…" />
+            </Field>
+            <Field label="Company website" hint="Filled in for companies you already track">
+              <input
+                ref={website}
+                name="website"
+                defaultValue={job?.details.website ?? sites.get(norm(startCompany)) ?? ""}
+                placeholder="example.com"
+              />
+            </Field>
+            <Field label="Job ID">
+              <input name="jobId" defaultValue={job?.details.jobId} />
+            </Field>
+          </div>
+        </section>
+        <section className="formsec">
+          <h3>What you sent</h3>
+          <div className="attachments">
+            <Attach
+              field="cv"
+              label="CV sent"
+              category="CV"
+              docs={docs}
+              native={native}
+              initial={job?.details.cv}
+              allowText={false}
+              view={app.view}
+              onChange={(c) => (files.current.cv = c)}
+            />
+            <Attach
+              field="cover"
+              label="Cover letter"
+              category="Cover letter"
+              docs={docs}
+              native={native}
+              initial={job?.details.cover}
+              allowText
+              view={app.view}
+              onChange={(c) => (files.current.cover = c)}
+            />
+          </div>
+        </section>
+        <section className="formsec">
+          <h3>Details</h3>
+          <div className="grid">
+            <Field label="Employment type">
+              <Select
+                value={sel.employment ?? ""}
+                options={[{ value: "", label: "Not set" }, ...opts(withCurrent(choices.employment, job?.details.employment))]}
+                onChange={(v) => setSel({ ...sel, employment: v })}
+              />
+            </Field>
+            <Field label="Deadline">
+              <DateField name="deadline" value={job?.details.deadline ?? ""} placeholder="None" />
+            </Field>
+            <Field label="Follow up on" hint="Shows in your calendar">
+              <DateField name="followUp" value={job?.details.followUp ?? ""} placeholder="None" />
+            </Field>
+            <Field label="Priority">
+              <Select
+                value={sel.priority ?? ""}
+                options={[{ value: "", label: "Not set" }, ...opts(withCurrent(choices.priority, job?.details.priority))]}
+                onChange={(v) => setSel({ ...sel, priority: v })}
+              />
+            </Field>
+            <Field label="Source" hint="Where you found it">
+              <input name="source" defaultValue={job?.details.source} placeholder="LinkedIn, referral, careers page…" />
+            </Field>
+            <Field label="Referral">
+              <input name="referral" defaultValue={job?.details.referral} />
+            </Field>
+            <Field label="Recruiter">
+              <input name="recruiter" defaultValue={job?.details.recruiter} />
+            </Field>
+            <Field label="Salary range">
+              <input name="salary" defaultValue={job?.details.salary} />
+            </Field>
+            <Field label="Currency">
+              <input name="currency" defaultValue={job?.details.currency} placeholder="USD, EUR, NPR…" />
+            </Field>
+            <Field label="Visa sponsorship">
+              <Select
+                value={sel.sponsorship ?? ""}
+                options={[{ value: "", label: "Not set" }, ...opts(withCurrent(choices.sponsorship, job?.details.sponsorship))]}
+                onChange={(v) => setSel({ ...sel, sponsorship: v })}
+              />
+            </Field>
+            <Field label="Keywords" hint="Your own words to search by">
+              <input name="tags" defaultValue={job?.details.tags} />
+            </Field>
+          </div>
+        </section>
+        <section className="formsec">
+          <h3>Notes</h3>
+          <div className="grid">
+            <Field label="Notes" wide>
+              <textarea name="notes" rows={4} defaultValue={job?.details.notes} placeholder="Anything worth remembering" />
+            </Field>
+            <Field label="Job description" wide>
+              <textarea name="description" rows={4} defaultValue={job?.details.description} placeholder="Paste the advert so it stays with you" />
+            </Field>
+          </div>
+        </section>
+        {hint && !warning && <p className="callout">{hint}</p>}
+        {warning && <p role="alert" className="callout warn">{warning}. Save again to keep both applications.</p>}
+        {(problem || error) && <p role="alert" className="callout danger">{problem || error}</p>}
+        {!native && <p className="muted">Practice mode: sample jobs last for this session only.</p>}
+        <footer className="formfoot">
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          {!job && (
+            <button id="another" disabled={busy}>
+              Save and add another
+            </button>
+          )}
+          <button className="primary" disabled={busy}>
+            {warning ? "Save anyway" : job ? "Save changes" : "Save job"}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+export function TrashJobs() {
+  const app = useApp();
+  const trashed = app.jobs.filter((j) => j.deleted);
+  if (!trashed.length)
+    return (
+      <div className="empty">
+        <Inbox />
+        <h2>Trash is empty</h2>
+        <p>Jobs you move to the trash wait here until you restore them.</p>
+      </div>
+    );
+  return (
+    <div className="tablewrap">
+      <table className="records">
+        <thead>
+          <tr>
+            <th>Tag</th>
+            <th>Company</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th className="actions"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {trashed.map((j) => (
+            <tr key={j.id} className="clickable" onClick={() => app.openRecord(j.id)}>
+              <td><Tag value={jobTag(j)} track="professional" /></td>
+              <td><b>{j.company}</b></td>
+              <td>{j.title}</td>
+              <td><GroupBadge kind="Job" status={j.status} /></td>
+              <td className="actions">
+                <button
+                  disabled={app.busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    app.trashJob(j, false);
+                  }}
+                >
+                  Restore
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+export type { Doc };

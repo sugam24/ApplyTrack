@@ -1,9 +1,19 @@
 {
   "University": {
     "label": "University name",
-    "stages": ["Researching", "Shortlisted", "Applying"],
+    "stages": [
+      "Researching",
+      "Shortlisted",
+      "Applying"
+    ],
     "links": [],
-    "fields": ["Country", "City", "Website", "Departments", "Notes"]
+    "fields": [
+      "Country",
+      "City",
+      "Website",
+      "Departments",
+      "Notes"
+    ]
   },
   "Professor": {
     "label": "Professor name",
@@ -21,7 +31,9 @@
       "Not interested",
       "No response"
     ],
-    "links": ["University"],
+    "links": [
+      "University"
+    ],
     "fields": [
       "Email addresses",
       "Department",
@@ -50,14 +62,20 @@
       "Waitlisted",
       "Admitted",
       "Rejected",
+      "No response",
       "Accepted",
       "Declined",
       "Withdrawn"
     ],
-    "links": ["University", "Professor"],
+    "links": [
+      "University",
+      "Professor"
+    ],
     "fields": [
+      "Degree",
       "Department",
       "Intake",
+      "Program URL",
       "Portal URL",
       "Application reference",
       "Opening date",
@@ -85,14 +103,20 @@
       "Shortlisted",
       "Awarded",
       "Rejected",
+      "No response",
       "Accepted",
       "Declined",
       "Expired"
     ],
-    "links": ["University", "Professor", "PhD"],
+    "links": [
+      "University",
+      "Professor",
+      "PhD"
+    ],
     "fields": [
       "Award type",
       "Sponsor",
+      "Country",
       "Official URL",
       "Cycle",
       "Eligibility",

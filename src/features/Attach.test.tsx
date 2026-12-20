@@ -25,7 +25,8 @@ it("picks a saved CV, then a new file, and offers View", () => {
   render(
     <Attach field="cv" label="CV sent" category="CV" docs={[doc]} native allowText={false} onChange={change} view={view} />,
   );
-  fireEvent.change(screen.getByLabelText("Choose saved CV sent"), { target: { value: "d1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Choose saved CV sent" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Synthetic CV\.pdf/ }));
   expect(change).toHaveBeenLastCalledWith({ mode: "doc", digest: "d1" });
   fireEvent.click(screen.getByText("View"));
   expect(view).toHaveBeenCalledWith(doc);

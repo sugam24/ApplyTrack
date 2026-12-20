@@ -1,37 +1,64 @@
-import { useState, useRef } from "react";
-import { Plus, Search, X, GraduationCap, Eye, Paperclip } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Archive,
+  CalendarPlus,
+  FileText,
+  GraduationCap,
+  Link2,
+  NotebookPen,
+  Paperclip,
+  Pencil,
+  Plus,
+  Search,
+  X,
+  Eye,
+} from "lucide-react";
 import config from "./academics.json";
 import { accept, checkFile, size, type Doc } from "./Vault";
+import {
+  QUIET_DAYS,
+  academicQuiet,
+  academicTag,
+  countries,
+  countryOf,
+  deadlineOf,
+  degreeOf,
+  groupHints,
+  groupOf,
+  groups,
+  sentOn,
+  universityOf,
+} from "./status";
+import {
+  GroupBadge,
+  LinkOut,
+  StatusSelect,
+  Tag,
+  groupColor,
+  statusOptions,
+  useApp,
+  webAddress,
+  type Preset,
+} from "../app/context";
+import {
+  Chips,
+  DateField,
+  Field,
+  Menu,
+  Modal,
+  Segmented,
+  Select,
+  niceDate,
+  opts,
+  todayIso,
+} from "../ui/controls";
+import { blank } from "./Planner";
 
 /** Files to attach or detach when an academic record is saved. */
 export type FileChanges = { upload: File[]; attach: string[]; detach: string[] };
 
-type Kind = keyof typeof config;
-const names: Record<Kind, string> = {
-  University: "Universities",
-  Professor: "Professors",
-  PhD: "PhD applications",
-  Scholarship: "Scholarships",
-};
-const singular: Record<Kind, string> = {
-  University: "university",
-  Professor: "professor",
-  PhD: "PhD application",
-  Scholarship: "scholarship",
-};
-const choices: Record<string, string[]> = {
-  "Award type": ["Scholarship", "RA", "TA", "GA", "Fellowship", "Waiver"],
-  Priority: ["Normal", "High", "Low"],
-  "Match rating": ["Unrated", "1", "2", "3", "4", "5"],
-  ...Object.fromEntries(
-    [
-      "Funding",
-      "Accepting students",
-      "International applicants",
-      "Fee waiver",
-    ].map((k) => [k, ["Unknown", "Yes", "No"]]),
-  ),
-};
+export type Kind = keyof typeof config;
+export type Resource = { kind: "Link" | "Note" | "SOP"; title: string; value: string };
 type Body = {
   fields: Record<string, string>;
   checklist: { text: string; done: boolean }[];
@@ -43,6 +70,7 @@ type Body = {
     received: string;
     reminder: string;
   }[];
+  resources?: Resource[];
 };
 export type Academic = {
   id: string;
@@ -52,8 +80,64 @@ export type Academic = {
   archived: boolean;
   links: string[];
   body: Body;
+  /** Permanent number shown as A1, A2… */
+  serial?: number;
 };
-function create(kind: Kind): Academic {
+export const kindNames: Record<Kind, string> = {
+  University: "Universities",
+  Professor: "Professors",
+  PhD: "Programs",
+  Scholarship: "Scholarships",
+};
+export const singular: Record<Kind, string> = {
+  University: "university",
+  Professor: "professor",
+  PhD: "program",
+  Scholarship: "scholarship",
+};
+const choices: Record<string, string[]> = {
+  "Award type": ["Scholarship", "Fellowship", "RA", "TA", "GA", "Waiver"],
+  Priority: ["Normal", "High", "Low"],
+  "Match rating": ["Unrated", "1", "2", "3", "4", "5"],
+  Degree: ["PhD", "Master's"],
+  ...Object.fromEntries(
+    ["Funding", "Accepting students", "International applicants", "Fee waiver"].map((k) => [
+      k,
+      ["Unknown", "Yes", "No"],
+    ]),
+  ),
+};
+const dateField = (key: string) =>
+  /deadline$|^Next follow-up$|^Opening date$|^Submitted on$|^Expected result$/i.test(key);
+const urlField = (key: string) => /URL$|Website/.test(key);
+const longField = (key: string) =>
+  ["Notes", "Research areas", "Eligibility", "Funding details", "Departments", "Decision"].includes(key);
+
+/** Form sections per record type. Fields not listed land in "More". */
+const layout: Record<Kind, [string, string[]][]> = {
+  PhD: [
+    ["Program", ["Degree", "Department", "Intake"]],
+    ["Links", ["Program URL", "Portal URL", "Application reference"]],
+    ["Dates", ["Opening date", "Priority deadline", "Funding deadline", "Submission deadline", "Submitted on"]],
+    ["Costs and tests", ["Fee", "Fee waiver", "Tests", "Funding details"]],
+    ["Outcome", ["Decision"]],
+  ],
+  Scholarship: [
+    ["Award", ["Award type", "Sponsor", "Country", "Cycle"]],
+    ["Links", ["Official URL"]],
+    ["Dates", ["Deadline", "Submitted on", "Expected result"]],
+    ["Money", ["Amount", "Currency", "Duration", "Tuition", "Stipend"]],
+    ["Eligibility", ["International applicants", "Eligibility"]],
+  ],
+  Professor: [
+    ["Professor", ["Department", "Email addresses", "Research areas"]],
+    ["Links", ["Lab URL", "Faculty URL", "Scholar URL"]],
+    ["Fit", ["Match rating", "Funding", "Accepting students", "Intake", "Priority", "Next follow-up"]],
+  ],
+  University: [["University", ["Country", "City", "Website", "Departments"]]],
+};
+
+export function create(kind: Kind, extra: Partial<Academic> = {}): Academic {
   return {
     kind,
     name: "",
@@ -63,26 +147,617 @@ function create(kind: Kind): Academic {
     archived: false,
     body: {
       fields: Object.fromEntries(
-        config[kind].fields
-          .filter((f) => choices[f])
-          .map((f) => [f, choices[f][0]]),
+        config[kind].fields.filter((f) => choices[f]).map((f) => [f, choices[f][0]]),
       ),
       checklist: [],
       contacts: [],
       recommenders: [],
+      resources: [],
     },
+    ...extra,
   };
 }
-type Props = {
-  entries: Academic[];
-  busy: boolean;
-  save: (entry: Academic, files?: FileChanges) => Promise<boolean>;
-  notice: string;
-  docs?: Doc[];
-  view?: (doc: Doc) => void;
+
+const useIndex = () => {
+  const { academics } = useApp();
+  return new Map(academics.map((a) => [a.id, a]));
 };
 
-/** Real file attachments for a professor, application or scholarship. */
+/* ---------- the list ---------- */
+
+type Sub = "PhD" | "Scholarship" | "Professor";
+export default function AcademicsPage({ preset }: { preset: Preset }) {
+  const app = useApp();
+  const { academics, busy, now } = app;
+  const byId = useIndex();
+  const [sub, setSub] = useState<Sub>((preset.sub as Sub) || "PhD");
+  const [query, search] = useState(preset.query ?? "");
+  const [group, setGroup] = useState(preset.group ?? "");
+  const [country, setCountry] = useState(preset.country ?? "");
+  const [degree, setDegree] = useState("");
+  const live = academics.filter((a) => !a.archived);
+  const ofKind = live.filter((a) => a.kind === sub);
+  const countryList = [...new Set(ofKind.map((a) => countryOf(a, byId)).filter(Boolean))].sort();
+  const needle = query.trim().toLowerCase();
+  const base = ofKind.filter(
+    (a) =>
+      (!country || countryOf(a, byId) === country) &&
+      (!degree || degreeOf(a) === degree) &&
+      [
+        academicTag(a),
+        a.name,
+        ...a.links.map((id) => byId.get(id)?.name),
+        ...Object.values(a.body.fields),
+        ...(a.body.resources ?? []).map((r) => r.title),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+  );
+  const count = (g: string) =>
+    base.filter((a) => (g === "quiet" ? academicQuiet(a, now) : !g || groupOf(a.kind, a.status) === g)).length;
+  const shown = base
+    .filter((a) => (group === "quiet" ? academicQuiet(a, now) : !group || groupOf(a.kind, a.status) === group))
+    .sort((a, b) => (b.serial ?? 0) - (a.serial ?? 0));
+  function tab(k: Sub) {
+    setSub(k);
+    setGroup("");
+    setDegree("");
+  }
+  const add = () => app.newAcademic(sub);
+  return (
+    <>
+      <div className="toolbar">
+        <Segmented<Sub>
+          label="Academic records"
+          value={sub}
+          onChange={tab}
+          options={(["PhD", "Scholarship", "Professor"] as Sub[]).map((k) => ({
+            value: k,
+            label: kindNames[k],
+            count: live.filter((a) => a.kind === k).length,
+          }))}
+        />
+        <div className="searchbox">
+          <Search />
+          <input
+            id="page-search"
+            aria-label="Search academic records"
+            placeholder="Search names, universities, tags or notes"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <kbd>Ctrl K</kbd>
+        </div>
+        <button id="add-record" className="primary" disabled={busy} onClick={add}>
+          <Plus /> Add {singular[sub]}
+        </button>
+      </div>
+      <div className="filterrow">
+        <Chips
+          label="Filter by status"
+          value={group}
+          onChange={setGroup}
+          options={[
+            { value: "", label: "All", count: count("") },
+            ...groups
+              .filter((g) => sub !== "Professor" || g !== "Closed")
+              .map((g) => ({ value: g, label: g, count: count(g), color: groupColor[g], hint: groupHints[g] })),
+            {
+              value: "quiet",
+              label: `Waiting ${QUIET_DAYS}+ days`,
+              count: count("quiet"),
+              color: "var(--g-noreply)",
+              hint: "Sent or emailed, no reply logged for a month",
+            },
+          ]}
+        />
+        <div className="selects">
+          {sub === "PhD" && (
+            <Select
+              compact
+              label="Degree"
+              value={degree}
+              onChange={setDegree}
+              options={[
+                { value: "", label: "PhD and Master's" },
+                { value: "PhD", label: "PhD only" },
+                { value: "Master's", label: "Master's only" },
+              ]}
+            />
+          )}
+          <Select
+            compact
+            label="Country"
+            value={country}
+            onChange={setCountry}
+            options={[{ value: "", label: "All countries" }, ...opts(withCurrent(countryList, country))]}
+          />
+        </div>
+      </div>
+      {shown.length ? (
+        <div className="tablewrap">
+          <table className="records">
+            <thead>
+              <tr>
+                <th>Tag</th>
+                <th>{sub === "PhD" ? "Program" : sub === "Scholarship" ? "Award" : "Professor"}</th>
+                <th>{sub === "Scholarship" ? "Sponsor" : "University"}</th>
+                <th>Country</th>
+                <th>Status</th>
+                <th>{sub === "Professor" ? "Last contact" : "Deadline"}</th>
+                <th>{sub === "Professor" ? "Funding" : "Sent"}</th>
+                <th className="actions"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((a) => {
+                const uni = universityOf(a, byId);
+                const f = a.body.fields;
+                const deadline = deadlineOf(a);
+                const quiet = academicQuiet(a, now);
+                const last = a.body.contacts.map((c) => c.date).sort().at(-1);
+                return (
+                  <tr key={a.id} className="clickable" onClick={() => app.openRecord(a.id)}>
+                    <td><Tag value={academicTag(a)} track="academic" /></td>
+                    <td>
+                      <div className="cellmain">
+                        <b>{a.name}</b>
+                        {a.kind === "PhD" && <span className="pill">{degreeOf(a)}</span>}
+                      </div>
+                      <small>{[f.Department, f.Intake || f.Cycle].filter(Boolean).join(" · ")}</small>
+                    </td>
+                    <td>
+                      {a.kind === "Scholarship" ? f.Sponsor || uni?.name || "—" : uni?.name || "—"}
+                    </td>
+                    <td className="nowrap">{countryOf(a, byId) || "—"}</td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <StatusSelect
+                        kind={a.kind}
+                        label={"Status for " + a.name}
+                        value={a.status}
+                        disabled={busy}
+                        onChange={(status) => void app.saveAcademic({ ...a, status })}
+                      />
+                      {quiet > 0 && <small className="warn">No reply for {quiet} days</small>}
+                    </td>
+                    <td className="nowrap">
+                      {a.kind === "Professor" ? (last ? niceDate(last) : "—") : deadline ? <Due date={deadline} /> : "—"}
+                    </td>
+                    <td className="nowrap">
+                      {a.kind === "Professor" ? f.Funding || "Unknown" : sentOn(a) ? niceDate(sentOn(a)) : "Not yet"}
+                    </td>
+                    <td className="actions" onClick={(e) => e.stopPropagation()}>
+                      <Menu
+                        label={"Actions for " + a.name}
+                        disabled={busy}
+                        items={[
+                          { label: "Open", onClick: () => app.openRecord(a.id) },
+                          { label: "Edit", onClick: () => app.editAcademic(a) },
+                          {
+                            label: "Schedule a task or meeting",
+                            onClick: () => app.schedule(blank(todayIso(), "", { target: a.id, title: a.name })),
+                          },
+                          {
+                            label: "Mark as no reply",
+                            hidden: groupOf(a.kind, a.status) !== "In progress",
+                            onClick: () => void app.saveAcademic({ ...a, status: "No response" }),
+                          },
+                          { label: "Archive", danger: true, onClick: () => void app.saveAcademic({ ...a, archived: true }) },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty">
+          <GraduationCap />
+          <h2>{ofKind.length ? "No matching records" : `No ${kindNames[sub].toLowerCase()} yet`}</h2>
+          {ofKind.length ? (
+            <button
+              onClick={() => {
+                search("");
+                setGroup("");
+                setCountry("");
+                setDegree("");
+              }}
+            >
+              Clear filters
+            </button>
+          ) : (
+            <p>
+              {sub === "PhD"
+                ? "Add a PhD or Master's program. You can create its university at the same time."
+                : sub === "Scholarship"
+                  ? "Track funding on its own, or link it to a program."
+                  : "Keep professors, their papers, emails and replies together."}
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+const withCurrent = (list: string[], v?: string) => (v && !list.includes(v) ? [...list, v] : list);
+
+export function Due({ date }: { date: string }) {
+  const days = Math.round((Date.parse(date) - Date.parse(todayIso())) / 86400000);
+  return (
+    <span className={"due" + (days < 0 ? " past" : days <= 7 ? " soon" : "")}>
+      {niceDate(date)}
+      <small>{days === 0 ? "today" : days < 0 ? `${-days} d ago` : `in ${days} d`}</small>
+    </span>
+  );
+}
+
+/* ---------- universities (Organizations page) ---------- */
+
+export function Universities({ query }: { query: string }) {
+  const app = useApp();
+  const { academics, busy } = app;
+  const live = academics.filter((a) => !a.archived);
+  const unis = live
+    .filter((a) => a.kind === "University")
+    .filter((u) =>
+      [u.name, academicTag(u), ...Object.values(u.body.fields)].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!unis.length)
+    return (
+      <div className="empty">
+        <GraduationCap />
+        <h2>{live.some((a) => a.kind === "University") ? "No matching universities" : "No universities yet"}</h2>
+        <p>Add one here, or while adding a program or professor.</p>
+      </div>
+    );
+  return (
+    <div className="cards">
+      {unis.map((u) => {
+        const related = live.filter((a) => a.links.includes(u.id));
+        const programs = related.filter((a) => a.kind === "PhD");
+        const profs = related.filter((a) => a.kind === "Professor");
+        return (
+          <article key={u.id} className="orgcard" onClick={() => app.openRecord(u.id)}>
+            <header>
+              <Tag value={academicTag(u)} track="academic" />
+              <div>
+                <h3>{u.name}</h3>
+                <small>{[u.body.fields.City, u.body.fields.Country].filter(Boolean).join(", ") || "Country not set"}</small>
+              </div>
+              <span onClick={(e) => e.stopPropagation()}>
+                <Menu
+                  label={"Actions for " + u.name}
+                  disabled={busy}
+                  items={[
+                    { label: "Edit", onClick: () => app.editAcademic(u) },
+                    { label: "Add a program here", onClick: () => app.newAcademic("PhD", { links: [u.id] }) },
+                    { label: "Add a professor here", onClick: () => app.newAcademic("Professor", { links: [u.id] }) },
+                    { label: "Archive", danger: true, onClick: () => void app.saveAcademic({ ...u, archived: true }) },
+                  ]}
+                />
+              </span>
+            </header>
+            {u.body.fields.Website && <LinkOut url={u.body.fields.Website} />}
+            <div className="orgstats">
+              <span><b>{programs.length}</b> programs</span>
+              <span><b>{profs.length}</b> professors</span>
+            </div>
+            {programs.length > 0 && (
+              <div className="mini">
+                {programs.slice(0, 4).map((p) => (
+                  <GroupBadge key={p.id} kind="PhD" status={p.status} />
+                ))}
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ArchivedAcademics() {
+  const app = useApp();
+  const archived = app.academics.filter((a) => a.archived);
+  if (!archived.length)
+    return (
+      <div className="empty">
+        <Archive />
+        <h2>Archive is empty</h2>
+        <p>Programs, scholarships, professors and universities you archive wait here.</p>
+      </div>
+    );
+  return (
+    <div className="tablewrap">
+      <table className="records">
+        <thead>
+          <tr>
+            <th>Tag</th>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Status</th>
+            <th className="actions"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {archived.map((a) => (
+            <tr key={a.id} className="clickable" onClick={() => app.openRecord(a.id)}>
+              <td><Tag value={academicTag(a)} track="academic" /></td>
+              <td><b>{a.name}</b></td>
+              <td>{singular[a.kind][0].toUpperCase() + singular[a.kind].slice(1)}</td>
+              <td><GroupBadge kind={a.kind} status={a.status} /></td>
+              <td className="actions">
+                <button
+                  disabled={app.busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void app.saveAcademic({ ...a, archived: false });
+                  }}
+                >
+                  Restore
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ---------- details panel ---------- */
+
+export function AcademicPanel({ record: a, onClose }: { record: Academic; onClose: () => void }) {
+  const app = useApp();
+  const byId = useIndex();
+  const { docs, busy, plan, now } = app;
+  const f = a.body.fields;
+  const uni = universityOf(a, byId);
+  const country = countryOf(a, byId);
+  const related = app.academics.filter(
+    (b) => b.id !== uni?.id && (a.links.includes(b.id) || b.links.includes(a.id)),
+  );
+  const files = docs.filter((d) => d.links.includes(a.id));
+  const urls = config[a.kind].fields.filter((k) => urlField(k) && f[k]);
+  const resources = a.body.resources ?? [];
+  const quiet = academicQuiet(a, now);
+  const shownFacts = config[a.kind].fields.filter(
+    (k) => f[k] && !urlField(k) && !longField(k) && k !== "Documents" && !(choices[k] && f[k] === choices[k][0] && k !== "Degree"),
+  );
+  const tasks = plan.tasks.filter((t) => t.target === a.id);
+  const checklist = a.body.checklist;
+  return (
+    <div className="panelbody">
+      <div className="panelhead">
+        <Tag value={academicTag(a)} track="academic" />
+        <div>
+          <h3>
+            {a.name} {a.kind === "PhD" && <span className="pill">{degreeOf(a)}</span>}
+          </h3>
+          <p>
+            {[singular[a.kind][0].toUpperCase() + singular[a.kind].slice(1), uni?.name, country]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+      </div>
+      <div className="panelactions">
+        {a.archived ? (
+          <GroupBadge kind={a.kind} status={a.status} />
+        ) : (
+          <StatusSelect
+            kind={a.kind}
+            label={"Status for " + a.name}
+            value={a.status}
+            disabled={busy}
+            onChange={(status) => void app.saveAcademic({ ...a, status })}
+          />
+        )}
+        {!a.archived && (
+          <>
+            <button disabled={busy} onClick={() => { onClose(); app.editAcademic(a); }}>
+              <Pencil /> Edit
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => app.schedule(blank(todayIso(), "", { target: a.id, title: a.name }))}
+            >
+              <CalendarPlus /> Schedule
+            </button>
+          </>
+        )}
+        <button
+          disabled={busy}
+          className={a.archived ? "" : "ghosted"}
+          onClick={() => {
+            void app.saveAcademic({ ...a, archived: !a.archived });
+            onClose();
+          }}
+        >
+          {a.archived ? "Restore" : <><Archive /> Archive</>}
+        </button>
+      </div>
+      {quiet > 0 && (
+        <div className="callout warn">
+          No reply logged for {quiet} days.
+          <button disabled={busy} onClick={() => void app.saveAcademic({ ...a, status: "No response" })}>
+            Mark as no reply
+          </button>
+        </div>
+      )}
+      {(urls.length > 0 || uni?.body.fields.Website) && (
+        <div className="linkrow">
+          {uni?.body.fields.Website && <LinkOut url={uni.body.fields.Website}>{uni.name}</LinkOut>}
+          {urls.map((k) => (
+            <LinkOut key={k} url={f[k]}>{k.replace(/ URL$/, "")}</LinkOut>
+          ))}
+        </div>
+      )}
+      {shownFacts.length > 0 && (
+        <dl className="facts">
+          {shownFacts.map((k) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{dateField(k) ? niceDate(f[k]) : f[k]}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {config[a.kind].fields.filter((k) => longField(k) && f[k]).map((k) => (
+        <div key={k}>
+          <h4>{k}</h4>
+          <p className="prose">{f[k]}</p>
+        </div>
+      ))}
+      {resources.length > 0 && (
+        <>
+          <h4>Notes, papers and links</h4>
+          <ul className="resources">
+            {resources.map((r, i) => (
+              <li key={i}>
+                {r.kind === "Link" ? (
+                  <>
+                    <Link2 /> <span>{r.title}</span> <LinkOut url={r.value} />
+                  </>
+                ) : (
+                  <details>
+                    <summary>
+                      {r.kind === "SOP" ? <FileText /> : <NotebookPen />} {r.title}
+                    </summary>
+                    <p className="prose">{r.value || "Empty"}</p>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {files.length > 0 && (
+        <>
+          <h4>Files</h4>
+          <ul className="doclist">
+            {files.map((d) => (
+              <li key={d.digest}>
+                <span className="k">{d.category}</span>
+                <button className="link" onClick={() => app.view(d)}>{d.filename}</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {checklist.length > 0 && (
+        <>
+          <h4>
+            Checklist <small>{checklist.filter((c) => c.done).length}/{checklist.length} done</small>
+          </h4>
+          <ul className="checklist">
+            {checklist.map((item, i) => (
+              <li key={i}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    disabled={busy || a.archived}
+                    checked={item.done}
+                    onChange={() =>
+                      void app.saveAcademic({
+                        ...a,
+                        body: {
+                          ...a.body,
+                          checklist: checklist.map((v, n) => (n === i ? { ...v, done: !v.done } : v)),
+                        },
+                      })
+                    }
+                  />
+                  {item.text}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {a.body.recommenders.length > 0 && (
+        <>
+          <h4>Recommendation letters</h4>
+          <ul className="timeline">
+            {a.body.recommenders.map((r, i) => (
+              <li key={i}>
+                <b>{r.name}</b>
+                <span>
+                  {r.received
+                    ? "Received " + niceDate(r.received)
+                    : r.submitted
+                      ? "Submitted " + niceDate(r.submitted)
+                      : r.invited
+                        ? "Invited " + niceDate(r.invited)
+                        : "Not invited yet"}
+                  {r.reminder && !r.received && " · remind " + niceDate(r.reminder)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {a.kind === "Professor" && (
+        <>
+          <h4>Emails and meetings</h4>
+          {a.body.contacts.length ? (
+            <ul className="timeline">
+              {[...a.body.contacts]
+                .sort((x, y) => y.date.localeCompare(x.date))
+                .map((c, i) => (
+                  <li key={i}>
+                    <time>{niceDate(c.date)}</time>
+                    <span>
+                      <b>{c.direction}</b>
+                      {c.notes && " · " + c.notes}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          ) : (
+            <p className="muted">Nothing logged yet. Use Edit to log an email you sent.</p>
+          )}
+        </>
+      )}
+      {related.length > 0 && (
+        <>
+          <h4>Linked</h4>
+          <div className="linkchips">
+            {related.map((b) => (
+              <button key={b.id} onClick={() => app.openRecord(b.id)}>
+                <Tag value={academicTag(b)} track="academic" /> {b.name}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {tasks.length > 0 && (
+        <>
+          <h4>In the calendar</h4>
+          <ul className="timeline">
+            {tasks.map((t) => (
+              <li key={t.id}>
+                <time>{niceDate(t.due.slice(0, 10))}</time>
+                <span>
+                  {t.kind} · {t.title}
+                  {plan.marks[t.id] === "done" && " · done"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {f.Documents && <p className="legacy">Earlier note about documents: {f.Documents}</p>}
+    </div>
+  );
+}
+
+/* ---------- editor ---------- */
+
 function Files({
   id,
   docs,
@@ -98,81 +773,69 @@ function Files({
 }) {
   const [problem, report] = useState("");
   const linked = docs.filter(
-    (d) =>
-      (d.links.includes(id) && !changes.detach.includes(d.digest)) ||
-      changes.attach.includes(d.digest),
+    (d) => (d.links.includes(id) && !changes.detach.includes(d.digest)) || changes.attach.includes(d.digest),
   );
   const others = docs.filter((d) => !linked.includes(d));
   return (
     <>
-      <h3>Files</h3>
-      {linked.map((d) => (
-        <div className="inline" key={d.digest}>
-          {view ? (
-            <button type="button" className="link" onClick={() => view(d)}>
-              <Eye /> {d.filename}
+      <ul className="filelist">
+        {linked.map((d) => (
+          <li key={d.digest}>
+            {view ? (
+              <button type="button" className="link" onClick={() => view(d)}>
+                <Eye /> {d.filename}
+              </button>
+            ) : (
+              d.filename
+            )}
+            <small>{d.category}</small>
+            <button
+              type="button"
+              className="icon"
+              aria-label={"Detach " + d.filename}
+              onClick={() =>
+                setChanges({
+                  ...changes,
+                  attach: changes.attach.filter((x) => x !== d.digest),
+                  detach: d.links.includes(id) ? [...changes.detach, d.digest] : changes.detach,
+                })
+              }
+            >
+              <X />
             </button>
-          ) : (
-            d.filename
-          )}
-          <small>{d.category}</small>
-          <button
-            type="button"
-            aria-label={"Detach " + d.filename}
-            onClick={() =>
-              setChanges({
-                ...changes,
-                attach: changes.attach.filter((x) => x !== d.digest),
-                detach: d.links.includes(id)
-                  ? [...changes.detach, d.digest]
-                  : changes.detach,
-              })
-            }
-          >
-            <X />
-          </button>
-        </div>
-      ))}
-      {changes.upload.map((f, i) => (
-        <div className="inline" key={f.name + i}>
-          <span>
-            New: <b>{f.name}</b> ({size(f.size)})
-          </span>
-          <button
-            type="button"
-            aria-label={"Remove " + f.name}
-            onClick={() =>
-              setChanges({
-                ...changes,
-                upload: changes.upload.filter((_, n) => n !== i),
-              })
-            }
-          >
-            <X />
-          </button>
-        </div>
-      ))}
+          </li>
+        ))}
+        {changes.upload.map((f, i) => (
+          <li key={f.name + i}>
+            <span>
+              New: <b>{f.name}</b> ({size(f.size)})
+            </span>
+            <button
+              type="button"
+              className="icon"
+              aria-label={"Remove " + f.name}
+              onClick={() => setChanges({ ...changes, upload: changes.upload.filter((_, n) => n !== i) })}
+            >
+              <X />
+            </button>
+          </li>
+        ))}
+      </ul>
       <div className="inline">
         {others.length > 0 && (
-          <select
-            aria-label="Attach a saved document"
+          <Select
+            label="Attach a saved document"
             value=""
-            onChange={(e) =>
-              e.target.value &&
+            placeholder="Attach a saved document…"
+            options={others.map((d) => ({ value: d.digest, label: d.filename, hint: d.category }))}
+            onChange={(v) =>
               setChanges({
                 ...changes,
-                attach: [...changes.attach, e.target.value],
-                detach: changes.detach.filter((x) => x !== e.target.value),
+                attach: [...changes.attach, v],
+                detach: changes.detach.filter((x) => x !== v),
               })
             }
-          >
-            <option value="">Attach a saved document…</option>
-            {others.map((d) => (
-              <option key={d.digest} value={d.digest}>
-                {d.filename} · {d.category}
-              </option>
-            ))}
-          </select>
+          />
         )}
         <label className="button">
           <Paperclip /> Upload a file
@@ -186,8 +849,7 @@ function Files({
               if (!file) return;
               const error = checkFile(file);
               report(error);
-              if (!error)
-                setChanges({ ...changes, upload: [...changes.upload, file] });
+              if (!error) setChanges({ ...changes, upload: [...changes.upload, file] });
             }}
           />
         </label>
@@ -197,658 +859,444 @@ function Files({
   );
 }
 
-const fieldType = (key: string) =>
-  /deadline$|^Next follow-up$|^Opening date$|^Submitted on$|^Expected result$/i.test(
-    key,
-  )
-    ? "date"
-    : /URL$|Website/.test(key)
-      ? "url"
-      : "text";
-const caption = (entry: Academic) =>
-  [
-    entry.name,
-    entry.body.fields.Intake || entry.body.fields.Cycle,
-    entry.archived ? "Archived" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-function Editor(props: { initial: Academic } & Props) {
-  const { initial, entries, save, notice, busy } = props;
-  const [draft, set] = useState(initial);
-  const [changes, setChanges] = useState<FileChanges>({
-    upload: [],
-    attach: [],
-    detach: [],
-  });
-  const { kind, body, links } = draft;
-  const spec = config[kind];
-  function patch(values: Partial<Body>) {
-    set({ ...draft, body: { ...body, ...values } });
-  }
-  const universityIds = entries
-    .filter((a) => a.kind === "University")
-    .map((a) => a.id);
-  const university = links.find((id) => universityIds.includes(id));
-  function selectTarget(id: string, checked: boolean) {
-    set({
-      ...draft,
-      links: checked ? [...links, id] : links.filter((x) => x !== id),
-    });
-  }
+/** Picks several linked records, shown as removable chips. */
+function LinkPicker({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: Academic[];
+  value: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const chosen = options.filter((o) => value.includes(o.id));
+  const rest = options.filter((o) => !value.includes(o.id));
   return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!busy) await save({ ...draft, name: draft.name.trim() }, changes);
-      }}
-    >
-      <fieldset disabled={busy}>
-        <div className="grid">
-          <label>
-            {spec.label}
-            <input
-              autoFocus
-              required
-              pattern=".*\S.*"
-              maxLength={250}
-              value={draft.name}
-              onChange={(e) => set({ ...draft, name: e.target.value })}
-            />
-          </label>
-          <label>
-            Stage
-            <select
-              value={draft.status}
-              onChange={(e) => set({ ...draft, status: e.target.value })}
-            >
-              {spec.stages.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-          {kind !== "University" && (
-            <label>
-              University{kind !== "PhD" ? " (optional)" : ""}
-              <select
-                required={kind === "PhD"}
-                value={university || ""}
-                onChange={(e) =>
-                  set({
-                    ...draft,
-                    links: [
-                      ...links.filter((id) => !universityIds.includes(id)),
-                      e.target.value,
-                    ].filter(Boolean),
-                  })
-                }
-              >
-                <option value="">
-                  {kind === "PhD" ? "Select a university" : "None"}
-                </option>
-                {entries
-                  .filter(
-                    (a) =>
-                      a.kind === "University" &&
-                      (!a.archived || a.id === university),
-                  )
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {caption(a)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {spec.fields.map((key) => {
-            const value = body.fields[key] || "";
-            // Files are real attachments below. An older typed note stays readable.
-            if (key === "Documents")
-              return value ? (
-                <p key={key} className="legacy">
-                  Earlier note about documents: {value}
-                </p>
-              ) : null;
-            const onChange = (
-              e: React.ChangeEvent<
-                HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-              >,
-            ) => patch({ fields: { ...body.fields, [key]: e.target.value } });
-            return (
-              <label key={key}>
-                {key}
-                {choices[key] ? (
-                  <select value={value} onChange={onChange}>
-                    {choices[key].map((c) => (
-                      <option key={c}>{c}</option>
-                    ))}
-                  </select>
-                ) : [
-                    "Notes",
-                    "Documents",
-                    "Research areas",
-                    "Eligibility",
-                  ].includes(key) ? (
-                  <textarea value={value} onChange={onChange} rows={2} />
-                ) : (
-                  <input
-                    type={fieldType(key)}
-                    pattern={
-                      fieldType(key) === "url" ? "https?://.+" : undefined
-                    }
-                    value={value}
-                    onChange={onChange}
-                  />
-                )}
-              </label>
-            );
-          })}
-        </div>
-        {(spec.links as Kind[])
-          .filter((k) => k !== "University")
-          .map((k) => {
-            const options = entries.filter(
-              (a) => a.kind === k && (!a.archived || links.includes(a.id)),
-            );
-            return (
-              <div key={k}>
-                <h3>
-                  Linked {names[k].replace("Professors", "professors")}{" "}
-                  (optional)
-                </h3>
-                {options.length === 0 ? (
-                  <p>
-                    No {names[k].toLowerCase()} yet. You can link them later.
-                  </p>
-                ) : (
-                  <div className="options">
-                    {options.map((a) => (
-                      <label className="inline" key={a.id}>
-                        <input
-                          type="checkbox"
-                          checked={links.includes(a.id)}
-                          onChange={(e) => selectTarget(a.id, e.target.checked)}
-                        />
-                        {caption(a)}{" "}
-                        {
-                          entries.find(
-                            (u) =>
-                              u.kind === "University" && a.links.includes(u.id),
-                          )?.name
-                        }
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        {kind === "Professor" && (
-          <>
-            <h3>Communication log</h3>
-            {body.contacts.map((c, i) => {
-              const update = (v: Partial<typeof c>) =>
-                patch({
-                  contacts: body.contacts.map((x, n) =>
-                    n === i ? { ...x, ...v } : x,
-                  ),
-                });
-              return (
-                <div key={i} className="entry">
-                  <div className="grid">
-                    <label>
-                      Contact date
-                      <input
-                        required
-                        type="date"
-                        value={c.date}
-                        onChange={(e) => update({ date: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Contact type
-                      <select
-                        value={c.direction}
-                        onChange={(e) => update({ direction: e.target.value })}
-                      >
-                        {[
-                          "Sent",
-                          "Reply",
-                          "Meeting",
-                          "Bounce",
-                          "Vacation reply",
-                        ].map((v) => (
-                          <option key={v}>{v}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <label>
-                    Summary
-                    <input
-                      value={c.notes}
-                      onChange={(e) => update({ notes: e.target.value })}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      patch({
-                        contacts: body.contacts.filter((_, n) => i !== n),
-                      })
-                    }
-                  >
-                    Remove contact entry
-                  </button>
-                </div>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() =>
-                patch({
-                  contacts: [
-                    ...body.contacts,
-                    { date: "", direction: "Sent", notes: "" },
-                  ],
-                })
-              }
-            >
-              + Log communication
+    <div className="linkpicker">
+      <div className="linkchips">
+        {chosen.map((o) => (
+          <span key={o.id} className="chip">
+            <Tag value={academicTag(o)} track="academic" /> {o.name}
+            <button type="button" aria-label={"Unlink " + o.name} onClick={() => onChange(value.filter((x) => x !== o.id))}>
+              <X />
             </button>
-          </>
-        )}
-        {kind === "PhD" && (
-          <>
-            <h3>Recommendations</h3>
-            {body.recommenders.map((r, i) => (
-              <div className="entry" key={i}>
-                <div className="grid">
-                  {(
-                    [
-                      "name",
-                      "invited",
-                      "submitted",
-                      "received",
-                      "reminder",
-                    ] as const
-                  ).map((k) => (
-                    <label key={k}>
-                      {k === "name"
-                        ? "Recommender"
-                        : k[0].toUpperCase() + k.slice(1)}
-                      <input
-                        required={k === "name"}
-                        pattern={k === "name" ? ".*\\S.*" : undefined}
-                        type={k === "name" ? "text" : "date"}
-                        value={r[k]}
-                        onChange={(e) =>
-                          patch({
-                            recommenders: body.recommenders.map((x, n) =>
-                              n === i ? { ...x, [k]: e.target.value } : x,
-                            ),
-                          })
-                        }
-                      />
-                    </label>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    patch({
-                      recommenders: body.recommenders.filter((_, n) => i !== n),
-                    })
-                  }
-                >
-                  Remove recommender
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() =>
-                patch({
-                  recommenders: [
-                    ...body.recommenders,
-                    {
-                      name: "",
-                      invited: "",
-                      submitted: "",
-                      received: "",
-                      reminder: "",
-                    },
-                  ],
-                })
-              }
-            >
-              + Add recommender
-            </button>
-          </>
-        )}
-        {props.docs && (
-          <Files
-            id={draft.id}
-            docs={props.docs}
-            view={props.view}
-            changes={changes}
-            setChanges={setChanges}
-          />
-        )}
-        <h3>Checklist</h3>
-        {body.checklist.map((item, i) => {
-          const change = (v: Partial<typeof item>) =>
-            patch({
-              checklist: body.checklist.map((x, n) =>
-                i === n ? { ...x, ...v } : x,
-              ),
-            });
-          return (
-            <div className="inline" key={i}>
-              <input
-                aria-label={"Complete item " + (i + 1)}
-                type="checkbox"
-                checked={item.done}
-                onChange={(e) => change({ done: e.target.checked })}
-              />
-              <input
-                required
-                pattern=".*\S.*"
-                aria-label={"Item " + (i + 1)}
-                value={item.text}
-                onChange={(e) => change({ text: e.target.value })}
-              />
-              <button
-                type="button"
-                aria-label={"Remove item " + (i + 1)}
-                onClick={() =>
-                  patch({ checklist: body.checklist.filter((_, n) => i !== n) })
-                }
-              >
-                <X />
-              </button>
-            </div>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() =>
-            patch({ checklist: [...body.checklist, { text: "", done: false }] })
-          }
-        >
-          + Add checklist item
-        </button>
-      </fieldset>
-      {notice && <p role="alert">{notice}</p>}
-      <footer>
-        <button disabled={busy} className="primary">
-          Save {singular[kind]}
-        </button>
-      </footer>
-    </form>
+          </span>
+        ))}
+        {!chosen.length && <span className="muted">None linked</span>}
+      </div>
+      {rest.length > 0 && (
+        <Select
+          label={label}
+          value=""
+          placeholder={label + "…"}
+          searchable
+          options={rest.map((o) => ({ value: o.id, label: o.name, hint: academicTag(o) }))}
+          onChange={(id) => onChange([...value, id])}
+        />
+      )}
+    </div>
   );
 }
 
-export default function Academics(props: Props & { focusRecord?: Academic }) {
-  const { entries, busy, save } = props;
-  const [kind, select] = useState<Kind>(
-    props.focusRecord?.kind ?? "University",
-  );
-  const [draft, edit] = useState<Academic>();
-  const [query, search] = useState(props.focusRecord?.name ?? "");
-  const [archive, archived] = useState(false);
-  const [status, filter] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  function open(entry: Academic) {
-    edit(entry);
-    dialog.current?.showModal();
-    dialog.current?.scrollTo?.(0, 0);
-  }
-  const links = new Map(entries.map((a) => [a.id, a]));
-  const byKind = entries.filter(
-    (a) => a.kind === kind && a.archived === archive,
-  );
-  const shown = byKind.filter(
-    (a) =>
-      (!status || a.status === status) &&
-      [
-        a.name,
-        ...a.links.map((id) => links.get(id)?.name),
-        ...Object.values(a.body.fields),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase().trim()),
-  );
-  function tab(k: Kind) {
-    select(k);
-    filter("");
-    search("");
-    archived(false);
-  }
-  return (
-    <div className="academic">
-      <nav>
-        {(Object.keys(names) as Kind[]).map((k) => (
-          <button
-            key={k}
-            aria-current={kind === k ? "page" : undefined}
-            onClick={() => tab(k)}
-          >
-            {names[k]} ·{" "}
-            {entries.filter((a) => a.kind === k && !a.archived).length}
-          </button>
-        ))}
-      </nav>
-      <header>
-        <h2>{names[kind]}</h2>
-        <button
-          id="add-academic"
-          disabled={busy}
-          className="primary"
-          onClick={() => open(create(kind))}
-        >
-          <Plus />
-          Add {singular[kind]}
-        </button>
-      </header>
-      <section>
-        <div className="tools">
-          <Search />
-          <input
-            id="search-academic"
-            type="search"
-            aria-label="Search academic records"
-            placeholder="Search records or linked names"
-            value={query}
-            onChange={(e) => search(e.target.value)}
+const NEW_UNI = "__new__";
+export function AcademicEditor({
+  initial,
+  open,
+  onClose,
+}: {
+  initial?: Academic;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const app = useApp();
+  const { academics, busy, native, docs } = app;
+  const [draft, set] = useState<Academic | undefined>(initial);
+  const [changes, setChanges] = useState<FileChanges>({ upload: [], attach: [], detach: [] });
+  const [uniChoice, setUniChoice] = useState("");
+  const [newUni, setNewUni] = useState({ name: "", country: "" });
+  const [problem, report] = useState("");
+  useEffect(() => {
+    if (!open || !initial) return;
+    set({ ...initial, body: { ...initial.body, resources: initial.body.resources ?? [] } });
+    setChanges({ upload: [], attach: [], detach: [] });
+    const uni = initial.links.find((id) => academics.find((a) => a.id === id)?.kind === "University");
+    setUniChoice(uni ?? "");
+    setNewUni({ name: "", country: "" });
+    report("");
+  }, [open, initial]);
+  if (!draft) return <Modal open={false} onClose={onClose} title="" >{null}</Modal>;
+  const { kind, body } = draft;
+  const spec = config[kind];
+  const existing = academics.some((a) => a.id === draft.id);
+  const universities = academics.filter((a) => a.kind === "University" && (!a.archived || a.id === uniChoice));
+  const patch = (values: Partial<Body>) => set({ ...draft, body: { ...body, ...values } });
+  const setField = (k: string, v: string) => patch({ fields: { ...body.fields, [k]: v } });
+  const uniIds = new Set(academics.filter((a) => a.kind === "University").map((a) => a.id));
+  const otherLinks = draft.links.filter((id) => !uniIds.has(id));
+  const listed = new Set(layout[kind].flatMap(([, list]) => list));
+  const more = spec.fields.filter((k) => !listed.has(k) && k !== "Notes" && k !== "Documents");
+  const sections: [string, string[]][] = [...layout[kind], ...(more.length ? [["More", more] as [string, string[]]] : [])];
+  const resources = body.resources ?? [];
+
+  function renderField(k: string) {
+    const v = body.fields[k] ?? "";
+    if (k === "Degree")
+      return (
+        <div key={k} className="field">
+          <span className="flabel">Degree</span>
+          <Segmented
+            label="Degree"
+            value={v || "PhD"}
+            onChange={(x) => setField(k, x)}
+            options={choices.Degree.map((c) => ({ value: c, label: c }))}
           />
-          <select
-            aria-label="Filter stage"
-            value={status}
-            onChange={(e) => filter(e.target.value)}
-          >
-            <option value="">All stages</option>
-            {config[kind].stages.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <label className="inline">
-            <input
-              type="checkbox"
-              checked={archive}
-              onChange={(e) => archived(e.target.checked)}
-            />
-            Archived
-          </label>
         </div>
-        {!shown.length && (
-          <div className="empty">
-            <GraduationCap />
-            <h2>
-              {byKind.length
-                ? "No matching records"
-                : archive
-                  ? "Archive is empty"
-                  : "No " + names[kind].toLowerCase() + " yet"}
-            </h2>
-            {!archive && !byKind.length && (
-              <p>
-                {kind === "Scholarship"
-                  ? "Track an award independently or link it to a program."
-                  : kind === "PhD"
-                    ? "Add a university first, then link professors and track requirements."
-                    : kind === "University"
-                      ? "Start with a university to connect programs and faculty."
-                      : "Keep outreach, responses and funding separate."}
-              </p>
+      );
+    if (k === "Country")
+      return (
+        <Field key={k} label="Country">
+          <Select
+            searchable
+            value={v}
+            placeholder="Choose a country"
+            options={[{ value: "", label: "Not set" }, ...opts(withCurrent(countries, v))]}
+            onChange={(x) => setField(k, x)}
+          />
+        </Field>
+      );
+    if (choices[k])
+      return (
+        <Field key={k} label={k}>
+          <Select value={v || choices[k][0]} options={opts(withCurrent(choices[k], v))} onChange={(x) => setField(k, x)} />
+        </Field>
+      );
+    if (dateField(k))
+      return (
+        <Field key={k} label={k}>
+          <DateField label={k} value={v} onChange={(x) => setField(k, x)} placeholder="None" />
+        </Field>
+      );
+    if (longField(k))
+      return (
+        <Field key={k} label={k} wide>
+          <textarea rows={3} value={v} onChange={(e) => setField(k, e.target.value)} />
+        </Field>
+      );
+    return (
+      <Field key={k} label={k}>
+        <input
+          value={v}
+          placeholder={urlField(k) ? "https://…" : undefined}
+          onChange={(e) => setField(k, e.target.value)}
+          onBlur={(e) => urlField(k) && setField(k, webAddress(e.target.value))}
+        />
+      </Field>
+    );
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || !draft) return;
+    const fields = Object.fromEntries(
+      Object.entries(draft.body.fields).map(([k, v]) => [k, urlField(k) ? webAddress(v) : v.trim() === v ? v : v.trim()]),
+    );
+    let links = otherLinks;
+    if (kind !== "University") {
+      if (uniChoice === NEW_UNI) {
+        if (!newUni.name.trim()) {
+          report("Give the new university a name, or choose an existing one.");
+          return;
+        }
+        const uni = create("University", { name: newUni.name.trim() });
+        uni.body.fields.Country = newUni.country;
+        if (!(await app.saveAcademic(uni))) return;
+        links = [...links, uni.id];
+      } else if (uniChoice) links = [...links, uniChoice];
+      else if (kind === "PhD") {
+        report("Choose the university for this program, or add a new one.");
+        return;
+      }
+    }
+    for (const r of draft.body.resources ?? []) {
+      if (!r.title.trim()) {
+        report("Every note or link needs a short title.");
+        return;
+      }
+      if (r.kind === "Link" && !/^https?:\/\/\S+$/.test(webAddress(r.value))) {
+        report(`“${r.title}” needs a web address starting with https://`);
+        return;
+      }
+    }
+    const record: Academic = {
+      ...draft,
+      name: draft.name.trim(),
+      links,
+      body: {
+        ...draft.body,
+        fields,
+        resources: (draft.body.resources ?? []).map((r) => ({
+          ...r,
+          title: r.title.trim(),
+          value: r.kind === "Link" ? webAddress(r.value) : r.value,
+        })),
+      },
+    };
+    if (await app.saveAcademic(record, changes)) onClose();
+  }
+
+  const linkKinds = (spec.links as Kind[]).filter((k) => k !== "University");
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      wide
+      label="Academic record"
+      title={(existing ? `Edit ${academicTag(draft)} · ` : "Add ") + (existing ? draft.name || singular[kind] : singular[kind])}
+    >
+      <form className="recordform" onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <section className="formsec">
+            <div className="grid">
+              <Field label={spec.label.replace("Program name", "Program name")}>
+                <input
+                  autoFocus
+                  required
+                  pattern=".*\S.*"
+                  maxLength={250}
+                  value={draft.name}
+                  placeholder={kind === "PhD" ? "e.g. PhD in Computer Science" : undefined}
+                  onChange={(e) => set({ ...draft, name: e.target.value })}
+                />
+              </Field>
+              <Field label="Status">
+                <Select
+                  value={draft.status}
+                  options={statusOptions(kind).length ? statusOptions(kind) : opts(spec.stages)}
+                  onChange={(status) => set({ ...draft, status })}
+                />
+              </Field>
+              {kind !== "University" && (
+                <Field label={kind === "PhD" ? "University" : "University (optional)"}>
+                  <Select
+                    searchable
+                    value={uniChoice}
+                    placeholder={kind === "PhD" ? "Choose a university" : "None"}
+                    options={[
+                      ...(kind === "PhD" ? [] : [{ value: "", label: "None" }]),
+                      ...universities.map((u) => ({
+                        value: u.id,
+                        label: u.name,
+                        hint: [academicTag(u), u.body.fields.Country].filter(Boolean).join(" · "),
+                      })),
+                      { value: NEW_UNI, label: "+ Add a new university" },
+                    ]}
+                    onChange={setUniChoice}
+                  />
+                </Field>
+              )}
+            </div>
+            {uniChoice === NEW_UNI && (
+              <div className="grid nested">
+                <Field label="New university name">
+                  <input
+                    value={newUni.name}
+                    onChange={(e) => setNewUni({ ...newUni, name: e.target.value })}
+                    placeholder="e.g. Example State University"
+                  />
+                </Field>
+                <Field label="Its country">
+                  <Select
+                    searchable
+                    value={newUni.country}
+                    placeholder="Choose a country"
+                    options={opts(countries)}
+                    onChange={(country) => setNewUni({ ...newUni, country })}
+                  />
+                </Field>
+              </div>
             )}
-          </div>
-        )}
-        {shown.map((a) => {
-          const { fields, contacts, checklist } = a.body;
-          const related = entries.filter(
-            (b) => a.links.includes(b.id) || b.links.includes(a.id),
-          );
-          const last = contacts
-            .filter((c) => c.direction === "Reply")
-            .map((c) => c.date)
-            .sort()
-            .at(-1);
-          return (
-            <article key={a.id}>
-              <header>
-                <div>
-                  <b>{a.name}</b>
-                  <small>
-                    {[
-                      fields.Department,
-                      fields.Intake,
-                      fields.Sponsor,
-                      fields.Cycle,
-                      fields.Country,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                </div>
-                <span>{a.status}</span>
-              </header>
-              {a.kind === "Professor" && (
-                <p>
-                  {contacts.filter((c) => c.direction === "Sent").length}{" "}
-                  attempts · Last reply {last || "—"} · Follow-up{" "}
-                  {fields["Next follow-up"] || "—"} · Funding{" "}
-                  {fields.Funding || "Unknown"}
-                </p>
-              )}
-              {(fields.Deadline || fields["Submission deadline"]) && (
-                <p>
-                  Deadline {fields.Deadline || fields["Submission deadline"]}
-                </p>
-              )}
-              {related.length > 0 && (
-                <div className="relations">
-                  {related.map((b) => (
-                    <button key={b.id} onClick={() => open(b)}>
-                      {caption(b)}
+          </section>
+          {sections.map(([title, keys]) => (
+            <section className="formsec" key={title}>
+              <h3>{title}</h3>
+              <div className="grid">{keys.filter((k) => spec.fields.includes(k)).map(renderField)}</div>
+            </section>
+          ))}
+          {linkKinds.length > 0 && (
+            <section className="formsec">
+              <h3>Linked records</h3>
+              <div className="grid">
+                {linkKinds.map((k) => (
+                  <Field key={k} label={kindNames[k]} wide group>
+                    <LinkPicker
+                      label={"Link " + singular[k]}
+                      options={academics.filter((a) => a.kind === k && (!a.archived || draft.links.includes(a.id)))}
+                      value={otherLinks.filter((id) => academics.find((a) => a.id === id)?.kind === k)}
+                      onChange={(ids) =>
+                        set({
+                          ...draft,
+                          links: [
+                            ...draft.links.filter((id) => academics.find((a) => a.id === id)?.kind !== k),
+                            ...ids,
+                          ],
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+              </div>
+            </section>
+          )}
+          {kind === "Professor" && (
+            <section className="formsec">
+              <h3>Emails and meetings</h3>
+              {body.contacts.map((c, i) => {
+                const update = (v: Partial<typeof c>) =>
+                  patch({ contacts: body.contacts.map((x, n) => (n === i ? { ...x, ...v } : x)) });
+                return (
+                  <div key={i} className="rowedit">
+                    <DateField label="Contact date" value={c.date} onChange={(date) => update({ date })} clearable={false} />
+                    <Select
+                      label="Contact type"
+                      value={c.direction}
+                      options={opts(["Sent", "Reply", "Meeting", "Bounce", "Vacation reply"])}
+                      onChange={(direction) => update({ direction })}
+                    />
+                    <input aria-label="Summary" placeholder="What was it about?" value={c.notes} onChange={(e) => update({ notes: e.target.value })} />
+                    <button type="button" className="icon" aria-label="Remove contact entry" onClick={() => patch({ contacts: body.contacts.filter((_, n) => n !== i) })}>
+                      <X />
                     </button>
-                  ))}
-                </div>
-              )}
-              {checklist.length > 0 && (
-                <details>
-                  <summary>
-                    Checklist · {checklist.filter((i) => i.done).length}/
-                    {checklist.length} complete
-                  </summary>
-                  {checklist.map((item, i) => (
-                    <label key={i} className="inline">
-                      <input
-                        disabled={busy}
-                        type="checkbox"
-                        checked={item.done}
-                        onChange={() =>
-                          save({
-                            ...a,
-                            body: {
-                              ...a.body,
-                              checklist: checklist.map((v, n) =>
-                                i === n ? { ...v, done: !v.done } : v,
-                              ),
-                            },
-                          })
-                        }
-                      />
-                      {item.text}
-                    </label>
-                  ))}
-                </details>
-              )}
-              <footer>
-                <button disabled={busy} onClick={() => open(a)}>
-                  View and edit
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => save({ ...a, archived: !archive })}
-                >
-                  {archive ? "Restore" : "Archive"}
-                </button>
-              </footer>
-            </article>
-          );
-        })}
-      </section>
-      <dialog
-        aria-label="Academic record"
-        ref={dialog}
-        onCancel={(e) => {
-          if (busy) e.preventDefault();
-        }}
-        onClose={() => edit(undefined)}
-        onKeyDown={(e) => {
-          if (e.ctrlKey && e.key === "Enter") {
-            e.preventDefault();
-            e.currentTarget.querySelector("form")?.requestSubmit();
-          }
-        }}
-      >
-        {draft && (
-          <>
-            <header>
-              <h2>
-                {entries.some((a) => a.id === draft.id) ? "Edit " : "Add "}
-                {singular[draft.kind]}
-              </h2>
-              <button
-                aria-label="Close academic record"
-                disabled={busy}
-                onClick={() => dialog.current?.close()}
-              >
-                <X />
+                  </div>
+                );
+              })}
+              <button type="button" onClick={() => patch({ contacts: [...body.contacts, { date: todayIso(), direction: "Sent", notes: "" }] })}>
+                <Plus /> Log an email or meeting
               </button>
-            </header>
-            <Editor
-              {...props}
-              initial={draft}
-              save={async (entry, files) => {
-                const ok = await save(entry, files);
-                if (ok) {
-                  dialog.current?.close();
-                  edit(undefined);
-                  if (kind === entry.kind) {
-                    filter("");
-                    search("");
-                    archived(entry.archived);
-                  }
+            </section>
+          )}
+          {kind === "PhD" && (
+            <section className="formsec">
+              <h3>Recommendation letters</h3>
+              {body.recommenders.map((r, i) => {
+                const update = (k: keyof typeof r, v: string) =>
+                  patch({ recommenders: body.recommenders.map((x, n) => (n === i ? { ...x, [k]: v } : x)) });
+                return (
+                  <div key={i} className="recommender">
+                    <input aria-label="Recommender" required pattern=".*\S.*" placeholder="Recommender's name" value={r.name} onChange={(e) => update("name", e.target.value)} />
+                    {(["invited", "submitted", "received", "reminder"] as const).map((k) => (
+                      <Field key={k} label={k === "reminder" ? "Remind on" : k[0].toUpperCase() + k.slice(1)}>
+                        <DateField label={k[0].toUpperCase() + k.slice(1)} value={r[k]} onChange={(v) => update(k, v)} placeholder="—" />
+                      </Field>
+                    ))}
+                    <button type="button" className="icon" aria-label="Remove recommender" onClick={() => patch({ recommenders: body.recommenders.filter((_, n) => n !== i) })}>
+                      <X />
+                    </button>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() =>
+                  patch({ recommenders: [...body.recommenders, { name: "", invited: "", submitted: "", received: "", reminder: "" }] })
                 }
-                return ok;
-              }}
-            />
-          </>
-        )}
-      </dialog>
-    </div>
+              >
+                <Plus /> Add recommender
+              </button>
+            </section>
+          )}
+          <section className="formsec">
+            <h3>Notes, papers and links</h3>
+            <p className="muted">
+              Paste anything useful: a paper by the professor, a lab page, your statement of purpose, an email draft.
+            </p>
+            {resources.map((r, i) => {
+              const update = (v: Partial<Resource>) =>
+                patch({ resources: resources.map((x, n) => (n === i ? { ...x, ...v } : x)) });
+              return (
+                <div key={i} className={"resource " + r.kind.toLowerCase()}>
+                  <div className="reshead">
+                    <span className="pill">{r.kind === "SOP" ? "Statement" : r.kind}</span>
+                    <input aria-label="Title" placeholder="Title" value={r.title} onChange={(e) => update({ title: e.target.value })} />
+                    <button type="button" className="icon" aria-label={"Remove " + (r.title || "item")} onClick={() => patch({ resources: resources.filter((_, n) => n !== i) })}>
+                      <X />
+                    </button>
+                  </div>
+                  {r.kind === "Link" ? (
+                    <input aria-label="Web address" placeholder="https://…" value={r.value} onChange={(e) => update({ value: e.target.value })} onBlur={(e) => update({ value: webAddress(e.target.value) })} />
+                  ) : (
+                    <textarea aria-label={r.kind === "SOP" ? "Statement text" : "Note text"} rows={r.kind === "SOP" ? 10 : 4} value={r.value} onChange={(e) => update({ value: e.target.value })} placeholder={r.kind === "SOP" ? "Paste or write your statement of purpose" : "Write or paste anything"} />
+                  )}
+                </div>
+              );
+            })}
+            <div className="inline">
+              <button type="button" onClick={() => patch({ resources: [...resources, { kind: "Link", title: kind === "Professor" ? "Paper" : "Link", value: "" }] })}>
+                <Link2 /> Add paper or link
+              </button>
+              <button type="button" onClick={() => patch({ resources: [...resources, { kind: "Note", title: "Note", value: "" }] })}>
+                <NotebookPen /> Add note
+              </button>
+              {kind !== "University" && (
+                <button type="button" onClick={() => patch({ resources: [...resources, { kind: "SOP", title: "Statement of purpose", value: "" }] })}>
+                  <FileText /> Add statement of purpose
+                </button>
+              )}
+            </div>
+          </section>
+          {native && (
+            <section className="formsec">
+              <h3>Files</h3>
+              <p className="muted">CV, SOP, transcripts, writing samples. Files stay in your ApplyTrack Documents folder.</p>
+              <Files id={draft.id} docs={docs} view={app.view} changes={changes} setChanges={setChanges} />
+            </section>
+          )}
+          <section className="formsec">
+            <h3>Checklist</h3>
+            {body.checklist.map((item, i) => (
+              <div className="rowedit check" key={i}>
+                <input
+                  aria-label={"Complete item " + (i + 1)}
+                  type="checkbox"
+                  checked={item.done}
+                  onChange={(e) => patch({ checklist: body.checklist.map((x, n) => (n === i ? { ...x, done: e.target.checked } : x)) })}
+                />
+                <input
+                  required
+                  pattern=".*\S.*"
+                  aria-label={"Item " + (i + 1)}
+                  value={item.text}
+                  onChange={(e) => patch({ checklist: body.checklist.map((x, n) => (n === i ? { ...x, text: e.target.value } : x)) })}
+                />
+                <button type="button" className="icon" aria-label={"Remove item " + (i + 1)} onClick={() => patch({ checklist: body.checklist.filter((_, n) => n !== i) })}>
+                  <X />
+                </button>
+              </div>
+            ))}
+            <button type="button" onClick={() => patch({ checklist: [...body.checklist, { text: "", done: false }] })}>
+              <Plus /> Add checklist item
+            </button>
+          </section>
+          {spec.fields.includes("Notes") && (
+            <section className="formsec">
+              <h3>Notes</h3>
+              <textarea aria-label="Notes" rows={4} value={body.fields.Notes ?? ""} onChange={(e) => setField("Notes", e.target.value)} />
+              {body.fields.Documents && <p className="legacy">Earlier note about documents: {body.fields.Documents}</p>}
+            </section>
+          )}
+        </fieldset>
+        {problem && <p role="alert" className="callout danger">{problem}</p>}
+        <footer className="formfoot">
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button disabled={busy} className="primary">
+            Save {singular[kind]}
+          </button>
+        </footer>
+      </form>
+    </Modal>
   );
 }

@@ -704,6 +704,7 @@ mod tests {
                 archived: false,
                 links,
                 body: Default::default(),
+                serial: 0,
             };
             if !reference.is_empty() {
                 r.body.fields.insert("Application reference".into(), reference.into());

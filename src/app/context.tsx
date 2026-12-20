@@ -1,0 +1,226 @@
+/* What every page can read and do. App fills this in once. */
+import { createContext, useContext, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ExternalLink } from "lucide-react";
+import type { Job } from "../features/jobs";
+import type { Academic, FileChanges } from "../features/Academics";
+import type { Plan, Event, Task } from "../features/schedule";
+import type { Doc } from "../features/Vault";
+import type { Op } from "../features/Planner";
+import {
+  groupOf,
+  stagesByGroup,
+  trackNames,
+  type Group,
+  type Track,
+  type TrackView,
+} from "../features/status";
+import { Segmented, Select, type Option } from "../ui/controls";
+
+export type Page =
+  | "Dashboard"
+  | "Applications"
+  | "Calendar"
+  | "Documents"
+  | "Insights"
+  | "Organizations"
+  | "Import & export"
+  | "Trash"
+  | "Gmail"
+  | "Privacy"
+  | "Settings";
+
+/** Filters a page opens with, for example from a dashboard click. */
+export type Preset = {
+  group?: string;
+  query?: string;
+  sub?: string;
+  country?: string;
+  calendar?: string;
+  date?: string;
+};
+
+export type Action = { kind: string; [key: string]: unknown };
+
+export type Ctx = {
+  native: boolean;
+  busy: boolean;
+  jobs: Job[];
+  academics: Academic[];
+  plan: Plan;
+  docs: Doc[];
+  events: Event[];
+  folder: string;
+  now: Date;
+  /** id → "J3 · Company · Role" */
+  targets: Map<string, string>;
+  trackOf: (id: string) => Track | "";
+  run: (action: Action) => Promise<boolean>;
+  act: (op: Op) => Promise<boolean>;
+  view: (doc: Doc) => void;
+  openRecord: (id: string) => void;
+  go: (page: Page, preset?: Preset) => void;
+  track: TrackView;
+  setTrack: (t: TrackView) => void;
+  /** Academics or Professional, for pages that show one at a time. */
+  pair: Track;
+  notify: (text: string) => void;
+  editJob: (job?: Job, company?: string) => void;
+  setJobStatus: (job: Job, status: string) => void;
+  trashJob: (job: Job, deleted: boolean) => void;
+  bulkStatus: (ids: string[], status: string) => Promise<boolean | void>;
+  editAcademic: (record: Academic) => void;
+  newAcademic: (kind: Academic["kind"], extra?: Partial<Academic>) => void;
+  saveAcademic: (record: Academic, files?: FileChanges) => Promise<boolean>;
+  schedule: (task: Task) => void;
+  openLink: (url: string) => void;
+  exportIcs: (ics: string, name: string) => Promise<boolean>;
+  background?: { on: boolean; set: (on: boolean) => Promise<void> };
+};
+export const AppContext = createContext<Ctx>(null as unknown as Ctx);
+export const useApp = () => useContext(AppContext);
+
+export const groupColor: Record<Group, string> = {
+  Planned: "var(--g-planned)",
+  "In progress": "var(--g-progress)",
+  Successful: "var(--g-success)",
+  Rejected: "var(--g-rejected)",
+  "No reply": "var(--g-noreply)",
+  Closed: "var(--g-closed)",
+};
+export const trackColor: Record<Track, string> = {
+  academic: "var(--t-academic)",
+  professional: "var(--t-professional)",
+};
+
+export function statusOptions(kind: string): Option[] {
+  return stagesByGroup(kind).flatMap(([g, list]) =>
+    list.map((s) => ({ value: s, label: s, group: g, dot: groupColor[g] })),
+  );
+}
+
+/** A status you can change in place, coloured by its group. */
+export function StatusSelect({
+  kind,
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  kind: string;
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Select
+      compact
+      className={"status g-" + slug(groupOf(kind, value))}
+      label={label}
+      value={value}
+      options={statusOptions(kind)}
+      onChange={onChange}
+      disabled={disabled}
+      searchable={false}
+    />
+  );
+}
+export function GroupBadge({ kind, status }: { kind: string; status: string }) {
+  const g = groupOf(kind, status);
+  return (
+    <span className={"badge g-" + slug(g)}>
+      <i className="dot" style={{ background: groupColor[g] }} />
+      {status}
+    </span>
+  );
+}
+export const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
+
+export function Tag({ value, track }: { value: string; track: Track }) {
+  return <span className={"tagchip " + track}>{value}</span>;
+}
+
+/** The Academics / Professional switch in a page header. */
+export function TrackSwitch({ both = true }: { both?: boolean }) {
+  const { track, setTrack, pair } = useApp();
+  const options = (both
+    ? (["all", "academic", "professional"] as TrackView[])
+    : (["academic", "professional"] as TrackView[])
+  ).map((v) => ({ value: v, label: trackNames[v] }));
+  return (
+    <Segmented
+      label="Show"
+      value={both ? track : pair}
+      options={options}
+      onChange={setTrack}
+    />
+  );
+}
+
+export function PageHeader({
+  title,
+  sub,
+  children,
+  switcher,
+}: {
+  title: string;
+  sub?: ReactNode;
+  children?: ReactNode;
+  switcher?: "both" | "pair";
+}) {
+  return (
+    <header className="pagehead">
+      <div>
+        <h1 id="page-heading" tabIndex={-1}>
+          {title}
+        </h1>
+        {sub && <p className="sub">{sub}</p>}
+      </div>
+      <div className="headtools">
+        {switcher && <TrackSwitch both={switcher === "both"} />}
+        {children}
+      </div>
+    </header>
+  );
+}
+
+export function LinkOut({ url, children }: { url: string; children?: ReactNode }) {
+  const { openLink } = useApp();
+  if (!url) return null;
+  let host = url;
+  try {
+    host = new URL(url).host.replace(/^www\./, "");
+  } catch {
+    /* shown as typed */
+  }
+  return (
+    <a
+      className="linkout"
+      href={url}
+      title={url}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openLink(url);
+      }}
+    >
+      {children ?? host}
+      <ExternalLink />
+    </a>
+  );
+}
+
+/** Adds https:// to "example.com" so a typed address becomes a link. */
+export function webAddress(value: string) {
+  const v = value.trim();
+  if (!v) return "";
+  if (/^https?:\/\//i.test(v)) return v;
+  if (/^[\w.-]+\.[a-z]{2,}([/?#].*)?$/i.test(v)) return "https://" + v;
+  return v;
+}
+
+export async function openExternal(url: string, native: boolean) {
+  if (native) await invoke("open_link", { url });
+  else window.open(url, "_blank", "noopener");
+}

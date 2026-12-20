@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Temporal } from "@js-temporal/polyfill";
 import {
+  Bell,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Plus,
+} from "lucide-react";
+import {
   calendar,
   canonical,
   countdown,
@@ -15,6 +23,21 @@ import {
   type Plan,
   type Task,
 } from "./schedule";
+import { useApp } from "../app/context";
+import {
+  Chips,
+  DateField,
+  Field,
+  Modal,
+  MonthPicker,
+  NumberChips,
+  Segmented,
+  Select,
+  TimeField,
+  Toggle,
+  niceDate,
+  opts,
+} from "../ui/controls";
 
 export type Targets = Map<string, string>;
 export type Op =
@@ -22,18 +45,6 @@ export type Op =
   | { kind: "Untask"; id: string }
   | { kind: "Mark"; id: string; value: string }
   | { kind: "Reminders"; rules: Plan["rules"]; enabled: boolean };
-type Props = {
-  events: Event[];
-  plan: Plan;
-  targets: Targets;
-  busy: boolean;
-  native: boolean;
-  act: (op: Op) => Promise<boolean>;
-  openRecord: (id: string) => void;
-  exportIcs: (ics: string, name: string) => Promise<boolean>;
-  background?: { on: boolean; set: (on: boolean) => Promise<void> };
-  initialFilter: string;
-};
 
 export const filters: Record<string, string> = {
   "": "Everything",
@@ -61,21 +72,19 @@ const cls = (kind: string) => "k-" + kind.toLowerCase().replace(/\W+/g, "-");
 const fmtTime = (e: Event) =>
   e.effective.length === 10
     ? "All day"
-    : new Date(e.effective).toLocaleTimeString(undefined, {
+    : new Date(e.effective).toLocaleTimeString("en-GB", {
         hour: "2-digit",
         minute: "2-digit",
       });
 const fmtDay = (date: string) =>
-  Temporal.PlainDate.from(date).toLocaleString(undefined, {
+  Temporal.PlainDate.from(date).toLocaleString("en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
   });
 const zones = (() => {
   try {
-    return [
-      ...new Set(Intl.supportedValuesOf("timeZone").map(canonical)),
-    ].sort();
+    return [...new Set(Intl.supportedValuesOf("timeZone").map(canonical))].sort();
   } catch {
     return [];
   }
@@ -85,8 +94,7 @@ const zones = (() => {
 function snoozeUntil(choice: string, e: Event, date?: string) {
   const tz = zone();
   const nowZ = Temporal.Now.zonedDateTimeISO(tz);
-  const morning = (d: Temporal.PlainDate) =>
-    d.toZonedDateTime({ timeZone: tz, plainTime: "09:00" });
+  const morning = (d: Temporal.PlainDate) => d.toZonedDateTime({ timeZone: tz, plainTime: "09:00" });
   const at =
     choice === "hour"
       ? nowZ.add({ hours: 1 })
@@ -100,20 +108,13 @@ function snoozeUntil(choice: string, e: Event, date?: string) {
   ).toString();
 }
 
-function Actions({
-  e,
-  busy,
-  act,
-}: {
-  e: Event;
-  busy: boolean;
-  act: Props["act"];
-}) {
+function Actions({ e }: { e: Event }) {
+  const { busy, act } = useApp();
   const [picking, pickDate] = useState(false);
   const done = e.state === "Completed";
   const mark = (value: string) => act({ kind: "Mark", id: e.id, value });
   return (
-    <nav>
+    <nav className="itemactions" onClick={(ev) => ev.stopPropagation()}>
       <button disabled={busy} onClick={() => mark(done ? "" : "done")}>
         {done ? "Reopen" : "Done"}
       </button>
@@ -123,34 +124,34 @@ function Actions({
         </button>
       )}
       {!done && e.state !== "Snoozed" && !picking && (
-        <select
-          aria-label={"Snooze " + e.title}
+        <Select
+          compact
+          label={"Snooze " + e.title}
           disabled={busy}
           value=""
-          onChange={(ev) => {
-            const v = ev.target.value;
+          placeholder="Snooze"
+          searchable={false}
+          options={[
+            { value: "hour", label: "For 1 hour" },
+            { value: "tomorrow", label: "Until tomorrow morning" },
+            { value: "week", label: "For a week" },
+            { value: "pick", label: "Until a date…" },
+          ]}
+          onChange={(v) => {
             if (v === "pick") pickDate(true);
             else if (v) void mark(snoozeUntil(v, e));
           }}
-        >
-          <option value="">Snooze…</option>
-          <option value="hour">1 hour</option>
-          <option value="tomorrow">Tomorrow morning</option>
-          <option value="week">Next week</option>
-          <option value="pick">Pick a date…</option>
-        </select>
+        />
       )}
       {picking && (
-        <input
-          type="date"
-          aria-label={"Snooze until date for " + e.title}
+        <DateField
+          label={"Snooze until date for " + e.title}
+          value=""
           min={day(new Date().toISOString())}
-          autoFocus
-          onBlur={() => pickDate(false)}
-          onChange={(ev) => {
-            if (!ev.target.value) return;
+          onChange={(v) => {
+            if (!v) return;
             pickDate(false);
-            void mark(snoozeUntil("date", e, ev.target.value));
+            void mark(snoozeUntil("date", e, v));
           }}
         />
       )}
@@ -158,85 +159,70 @@ function Actions({
   );
 }
 
-/** One line of the agenda or a day list. Clicking the title opens details. */
-function Row({
-  e,
-  props,
-  open,
-  showDay,
-}: {
-  e: Event;
-  props: Props;
-  open: (e: Event) => void;
-  showDay: boolean;
-}) {
+/** One line of the agenda or a day list. Clicking it opens details. */
+function Row({ e, open, showDay }: { e: Event; open: (e: Event) => void; showDay: boolean }) {
+  const { targets } = useApp();
   const n = daysUntil(e);
   return (
-    <article className={cls(e.kind)}>
+    <article className={"eventrow " + cls(e.kind)} onClick={() => open(e)}>
       <span className="when">
         {showDay && <b>{fmtDay(e.date)}</b>}
         {fmtTime(e)}
       </span>
       <div>
-        <button className="link title" onClick={() => open(e)}>
+        <button className="link title" onClick={(ev) => { ev.stopPropagation(); open(e); }}>
           {e.title}
         </button>
         <small>
-          <span className="tag">{e.kind}</span>
-          {["Deadline", "Decision"].includes(e.kind) &&
-            e.state !== "Completed" &&
-            " " + countdown(n)}
+          <span className={"kindtag " + cls(e.kind)}>{e.kind}</span>
+          {["Deadline", "Decision"].includes(e.kind) && e.state !== "Completed" && " " + countdown(n)}
           {e.state === "Snoozed" && " · snoozed"}
-          {props.targets.has(e.target) && " · " + props.targets.get(e.target)}
+          {targets.has(e.target) && " · " + targets.get(e.target)}
         </small>
       </div>
-      <Actions e={e} busy={props.busy} act={props.act} />
+      <Actions e={e} />
     </article>
   );
 }
 
 export function TaskForm({
   task,
-  targets,
-  busy,
   onSave,
   onCancel,
-  heading,
   cancelLabel = "Cancel",
 }: {
   cancelLabel?: string;
   task: Task;
-  targets: Targets;
-  busy: boolean;
   onSave: (task: Task) => Promise<boolean>;
   onCancel: () => void;
-  heading?: string;
 }) {
+  const { targets, busy } = useApp();
   const [kind, setKind] = useState(task.kind);
-  const local = task.zone
-    ? Temporal.Instant.from(task.due).toZonedDateTimeISO(task.zone)
-    : null;
-  const [time, setTime] = useState(
-    local?.toPlainTime().toString().slice(0, 5) || "",
-  );
+  const local = task.zone ? Temporal.Instant.from(task.due).toZonedDateTimeISO(task.zone) : null;
+  const [time, setTime] = useState(local?.toPlainTime().toString().slice(0, 5) || "");
+  const [minutes, setMinutes] = useState(String(task.minutes || 60));
+  const [tz, setTz] = useState(task.zone || zone());
+  const [target, setTarget] = useState(task.target);
   const [error, report] = useState("");
   return (
     <form
-      className="taskform"
+      className="taskform recordform"
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
         const get = (k: string) => String(data.get(k) || "").trim();
-        const tz = time ? canonical(get("zone")) || zone() : "";
+        const zoneName = time ? canonical(tz) || zone() : "";
         let due = get("date");
-        if (tz && !zones.includes(tz) && tz !== "UTC") {
-          report(
-            "Choose a time zone from the list, for example " + zone() + ".",
-          );
+        if (!due) {
+          report("Pick a date.");
+          return;
+        }
+        if (zoneName && !zones.includes(zoneName) && zoneName !== "UTC" && zones.length) {
+          report("Choose a time zone from the list, for example " + zone() + ".");
           return;
         }
         try {
-          if (time) due = instant(due, time, tz);
+          if (time) due = instant(due, time, zoneName);
         } catch {
           report(
             "That time does not exist or happens twice on this date because of a daylight-saving change. Pick another time.",
@@ -248,125 +234,84 @@ export function TaskForm({
           title: get("title"),
           kind,
           due,
-          zone: tz,
-          target: get("target"),
+          zone: zoneName,
+          target,
           notes: get("notes"),
           place: get("place"),
-          minutes: time ? Number(get("minutes")) || 0 : 0,
+          minutes: time ? Number(minutes) || 0 : 0,
         });
         if (!ok) report("Not saved. Check the message above and try again.");
       }}
     >
-      {heading && <h3>{heading}</h3>}
+      <Field label="What" group>
+        <Segmented
+          label="Type"
+          value={kind}
+          onChange={setKind}
+          options={["Task", "Interview", "Deadline"].map((k) => ({ value: k, label: k }))}
+        />
+      </Field>
       <div className="grid">
-        <label>
-          Title
-          <input
-            autoFocus
-            name="title"
-            required
-            pattern=".*\S.*"
-            maxLength={250}
-            defaultValue={task.title}
-          />
-        </label>
-        <label>
-          Type
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option>Task</option>
-            <option>Interview</option>
-            <option>Deadline</option>
-          </select>
-        </label>
-        <label>
-          Date
-          <input
-            type="date"
+        <Field label="Title" wide>
+          <input autoFocus name="title" required pattern=".*\S.*" maxLength={250} defaultValue={task.title} />
+        </Field>
+        <Field label="Date">
+          <DateField
             name="date"
-            required
-            defaultValue={local?.toPlainDate().toString() || task.due}
+            label="Date"
+            value={local?.toPlainDate().toString() || task.due.slice(0, 10)}
+            clearable={false}
           />
-        </label>
-        <label>
-          Time {kind !== "Interview" && "(optional)"}
-          <input
-            type="time"
-            name="time"
-            required={kind === "Interview"}
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        </label>
+        </Field>
+        <Field label={"Time" + (kind !== "Interview" ? " (optional)" : "")}>
+          <TimeField label={"Time" + (kind !== "Interview" ? " (optional)" : "")} value={time} onChange={setTime} required={kind === "Interview"} />
+        </Field>
         {time && (
           <>
-            <label>
-              Length
-              <select name="minutes" defaultValue={String(task.minutes || 60)}>
-                {[15, 30, 45, 60, 90, 120, 180].map((m) => (
-                  <option key={m} value={m}>
-                    {m < 60 ? m + " min" : m / 60 + " h"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Time zone
-              <input
-                name="zone"
-                list="zones"
-                defaultValue={task.zone || zone()}
+            <Field label="Length">
+              <Select
+                value={minutes}
+                onChange={setMinutes}
+                options={[15, 30, 45, 60, 90, 120, 180].map((m) => ({
+                  value: String(m),
+                  label: m < 60 ? m + " min" : m / 60 + " h",
+                }))}
               />
-              <datalist id="zones">
-                {zones.map((z) => (
-                  <option key={z} value={z} />
-                ))}
-              </datalist>
-            </label>
+            </Field>
+            <Field label="Time zone">
+              <Select searchable value={tz} onChange={setTz} options={opts(zones.includes(tz) || !zones.length ? zones.length ? zones : [tz] : [tz, ...zones])} />
+            </Field>
           </>
         )}
-        <label>
-          For
-          <select name="target" defaultValue={task.target}>
-            <option value="">Nothing linked</option>
-            {[...targets].map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Where (link or place)
-          <input name="place" maxLength={1000} defaultValue={task.place} />
-        </label>
+        <Field label="For" wide>
+          <Select
+            searchable
+            value={target}
+            onChange={setTarget}
+            options={[{ value: "", label: "Nothing linked" }, ...[...targets].map(([id, name]) => ({ value: id, label: name }))]}
+          />
+        </Field>
+        <Field label="Where (link or place)" wide>
+          <input name="place" maxLength={1000} defaultValue={task.place} placeholder="Video link, room or address" />
+        </Field>
+        <Field label="Notes" wide>
+          <textarea name="notes" rows={3} maxLength={5000} defaultValue={task.notes} />
+        </Field>
       </div>
-      <label>
-        Notes
-        <textarea
-          name="notes"
-          rows={3}
-          maxLength={5000}
-          defaultValue={task.notes}
-        />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <nav>
-        <button disabled={busy} className="primary">
-          Save
-        </button>
+      {error && <p role="alert" className="callout danger">{error}</p>}
+      <footer className="formfoot">
         <button type="button" onClick={onCancel}>
           {cancelLabel}
         </button>
-      </nav>
+        <button disabled={busy} className="primary">
+          Save
+        </button>
+      </footer>
     </form>
   );
 }
 
-export function blank(
-  date: string,
-  time = "",
-  extra: Partial<Task> = {},
-): Task {
+export function blank(date: string, time = "", extra: Partial<Task> = {}): Task {
   const tz = zone();
   return {
     id: crypto.randomUUID(),
@@ -380,237 +325,252 @@ export function blank(
 }
 
 /** Details of one item, with editing for items you added yourself. */
-function Panel({
-  e,
-  props,
-  close,
-}: {
-  e: Event;
-  props: Props;
-  close: () => void;
-}) {
-  const task = props.plan.tasks.find((t) => t.id === e.id);
+function ItemPanel({ e, close }: { e: Event; close: () => void }) {
+  const app = useApp();
+  const task = app.plan.tasks.find((t) => t.id === e.id);
   const [editing, setEditing] = useState(false);
-  if (editing && task)
-    return (
-      <section className="pad panel" aria-label="Edit item">
+  return (
+    <Modal open onClose={close} title={editing ? "Edit" : e.title} label={editing ? "Edit item" : "Item details"}>
+      {editing && task ? (
         <TaskForm
           task={task}
-          targets={props.targets}
-          busy={props.busy}
-          heading="Edit"
           onCancel={() => setEditing(false)}
           onSave={async (t) => {
-            const ok = await props.act({ kind: "Task", task: t });
+            const ok = await app.act({ kind: "Task", task: t });
             if (ok) close();
             return ok;
           }}
         />
-      </section>
-    );
-  return (
-    <section className={"pad panel " + cls(e.kind)} aria-label="Item details">
-      <header>
-        <h3>{e.title}</h3>
-        <button onClick={close} aria-label="Close details">
-          ✕
-        </button>
-      </header>
-      <p>
-        <span className="tag">{e.kind}</span>{" "}
-        {["Overdue", "Snoozed", "Completed"].includes(e.state) &&
-          e.state + " · "}
-        {fmtDay(e.date)} · {fmtTime(e)}
-        {e.zone && e.zone !== zone() && (
-          <>
-            {" "}
-            (
-            {new Date(e.due).toLocaleString(undefined, {
-              timeZone: e.zone,
-            })}{" "}
-            {e.zone})
-          </>
-        )}
-        {e.state !== "Completed" && " · " + countdown(daysUntil(e))}
-      </p>
-      {task?.minutes ? <p>Length · {task.minutes} min</p> : null}
-      {task?.place && <p>Where · {task.place}</p>}
-      {task?.notes && <p className="notes">{task.notes}</p>}
-      {props.targets.has(e.target) && (
-        <p>
-          For ·{" "}
-          <button className="link" onClick={() => props.openRecord(e.target)}>
-            {props.targets.get(e.target)}
-          </button>
-        </p>
+      ) : (
+        <div className={"itempanel " + cls(e.kind)}>
+          <p>
+            <span className={"kindtag " + cls(e.kind)}>{e.kind}</span>{" "}
+            {["Overdue", "Snoozed", "Completed"].includes(e.state) && e.state + " · "}
+            {fmtDay(e.date)} · {fmtTime(e)}
+            {e.zone && e.zone !== zone() && (
+              <> ({new Date(e.due).toLocaleString("en-GB", { timeZone: e.zone })} {e.zone})</>
+            )}
+            {e.state !== "Completed" && " · " + countdown(daysUntil(e))}
+          </p>
+          {task?.minutes ? <p>Length · {task.minutes} min</p> : null}
+          {task?.place && <p>Where · {task.place}</p>}
+          {task?.notes && <p className="prose">{task.notes}</p>}
+          {app.targets.has(e.target) && (
+            <p>
+              For ·{" "}
+              <button className="link" onClick={() => { close(); app.openRecord(e.target); }}>
+                {app.targets.get(e.target)}
+              </button>
+            </p>
+          )}
+          {!task && <p className="muted">This date comes from the linked record. Change it there and the calendar follows.</p>}
+          <Actions e={e} />
+          <footer className="formfoot">
+            <button
+              disabled={app.busy}
+              onClick={() => app.exportIcs(calendar([e], app.targets), "applytrack-event")}
+            >
+              <Download /> Add to my calendar (.ics)
+            </button>
+            {task && (
+              <button
+                disabled={app.busy}
+                className="danger"
+                onClick={async () => {
+                  if (!window.confirm('Delete "' + task.title + '"? This cannot be undone.')) return;
+                  if (await app.act({ kind: "Untask", id: task.id })) close();
+                }}
+              >
+                Delete
+              </button>
+            )}
+            {task && (
+              <button className="primary" disabled={app.busy} onClick={() => setEditing(true)}>
+                Edit
+              </button>
+            )}
+          </footer>
+        </div>
       )}
-      {!task && (
-        <p className="hint">
-          This date comes from the linked record. Change it there and the
-          calendar follows.
-        </p>
-      )}
-      <Actions e={e} busy={props.busy} act={props.act} />
-      <nav>
-        {task && (
-          <button disabled={props.busy} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-        <button
-          disabled={props.busy}
-          onClick={() =>
-            props.exportIcs(calendar([e], props.targets), "applytrack-event")
-          }
-        >
-          Add to my calendar (.ics)
-        </button>
-        {task && (
-          <button
-            disabled={props.busy}
-            className="danger"
-            onClick={async () => {
-              if (
-                !window.confirm(
-                  'Delete "' + task.title + '"? This cannot be undone.',
-                )
-              )
-                return;
-              if (await props.act({ kind: "Untask", id: task.id })) close();
-            }}
-          >
-            Delete
-          </button>
-        )}
-      </nav>
-    </section>
+    </Modal>
   );
 }
 
-function Settings(props: Props) {
-  const { plan, act, native, busy, background } = props;
+
+/* ---------- reminder settings ---------- */
+
+const ruleText: Record<string, { section: string; title: string; unit: string; hint: string }> = {
+  "Job review · days after": {
+    section: "Professional",
+    title: "Check on an application",
+    unit: "days",
+    hint: "after you apply, while it is still Applied or Under review",
+  },
+  "Outreach · days after": {
+    section: "Academics",
+    title: "Follow up with a professor",
+    unit: "days",
+    hint: "after your first email, if no reply is logged",
+  },
+  "First follow-up · days after": {
+    section: "Academics",
+    title: "Follow up a second time",
+    unit: "days",
+    hint: "after your follow-up email, if still no reply",
+  },
+  "PhD deadlines · days before": {
+    section: "Academics",
+    title: "Program deadlines",
+    unit: "days",
+    hint: "before each deadline of a program you have not submitted",
+  },
+  "Scholarship · days before": {
+    section: "Academics",
+    title: "Scholarship deadlines",
+    unit: "days",
+    hint: "before each scholarship deadline",
+  },
+  "Interview · hours before": {
+    section: "Interviews and meetings",
+    title: "Before an interview",
+    unit: "hours",
+    hint: "for interviews with a set time",
+  },
+};
+
+export function ReminderSettings({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const app = useApp();
+  const { plan, native, busy } = app;
+  const [rules, setRules] = useState<Plan["rules"]>({});
+  const [enabled, setEnabled] = useState(plan.enabled);
   const [note, report] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    setRules({ ...defaults, ...plan.rules });
+    setEnabled(plan.enabled);
+    report("");
+  }, [open]);
+  const sections = ["Professional", "Academics", "Interviews and meetings"];
   return (
-    <details className="rules">
-      <summary>Reminder settings</summary>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = new FormData(e.currentTarget);
-          const rules: Plan["rules"] = {};
-          for (const k of Object.keys(defaults)) {
-            const raw = String(form.get(k)).trim();
-            const values = raw
-              ? raw.split(",").map((v) => Number(v.trim()))
-              : [];
-            if (
-              values.length > 20 ||
-              values.some((v) => !Number.isInteger(v) || v < 1 || v > 3650)
-            ) {
-              report("Enter up to 20 whole numbers from 1 to 3650.");
-              return;
-            }
-            rules[k] = [...new Set(values)];
-          }
-          if (
-            await act({
-              kind: "Reminders",
-              rules,
-              enabled: native ? form.has("enabled") : plan.enabled,
-            })
-          )
-            report("Reminder settings saved.");
-        }}
-      >
-        <p>
-          These decide when you get a reminder. Separate numbers with commas.
-          Leave a box empty to turn that reminder off. Reminders don’t add rows
-          to the calendar.
-        </p>
-        <div className="grid">
-          {Object.entries({ ...defaults, ...plan.rules }).map(([k, v]) => (
-            <label key={k}>
-              {k}
-              <input name={k} defaultValue={v.join(", ")} />
-            </label>
-          ))}
-        </div>
-        {native && (
-          <label className="inline">
-            <input
-              name="enabled"
-              type="checkbox"
-              defaultChecked={plan.enabled}
-            />
-            Desktop notifications (they say only that something is due)
-          </label>
-        )}
-        <button disabled={busy}>Save reminder settings</button>
-        {note && <p role="status">{note}</p>}
-      </form>
-      {native && background && (
-        <label className="inline">
-          <input
-            type="checkbox"
-            checked={background.on}
-            disabled={busy}
-            onChange={(e) => void background.set(e.target.checked)}
+    <Modal open={open} onClose={onClose} busy={busy} title="Reminders" label="Reminder settings">
+      <p className="muted">
+        Reminders tell you when something needs attention. They never add rows to the calendar. Remove every value to turn one off.
+      </p>
+      {sections.map((s) => (
+        <section className="formsec" key={s}>
+          <h3>{s}</h3>
+          {Object.keys(defaults)
+            .filter((k) => ruleText[k].section === s)
+            .map((k) => (
+              <div className="rule" key={k}>
+                <div>
+                  <b>{ruleText[k].title}</b>
+                  <small>{ruleText[k].hint}</small>
+                </div>
+                <NumberChips
+                  label={ruleText[k].title}
+                  unit={ruleText[k].unit}
+                  max={ruleText[k].unit === "hours" ? 720 : 3650}
+                  values={rules[k] ?? []}
+                  onChange={(v) => setRules({ ...rules, [k]: v })}
+                />
+              </div>
+            ))}
+        </section>
+      ))}
+      {native && (
+        <section className="formsec">
+          <h3>On this computer</h3>
+          <Toggle
+            label="Desktop notifications"
+            hint="They only say that something is due, never what."
+            checked={enabled}
+            onChange={setEnabled}
           />
-          Keep reminders running: open ApplyTrack at login and keep it in the
-          tray when the window is closed. Use Quit in the tray menu to stop it.
-        </label>
+          {app.background && (
+            <Toggle
+              label="Keep reminders running in the background"
+              hint="Opens ApplyTrack at login and keeps it in the tray when the window is closed. Quit from the tray menu."
+              checked={app.background.on}
+              disabled={busy}
+              onChange={(v) => void app.background!.set(v)}
+            />
+          )}
+        </section>
       )}
-    </details>
+      {note && <p role="status">{note}</p>}
+      <footer className="formfoot">
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={async () => {
+            const clean = Object.fromEntries(
+              Object.keys(defaults).map((k) => [k, [...new Set(rules[k] ?? [])].slice(0, 20)]),
+            );
+            if (await app.act({ kind: "Reminders", rules: clean, enabled: native ? enabled : plan.enabled })) {
+              report("Reminder settings saved.");
+              onClose();
+            }
+          }}
+        >
+          Save reminders
+        </button>
+      </footer>
+    </Modal>
   );
 }
+
+/* ---------- calendar grids ---------- */
 
 const HOUR = 44;
-function WeekGrid({
+function TimeGrid({
   days,
   shown,
   today,
   open,
   add,
+  pickDay,
 }: {
   days: string[];
   shown: Event[];
   today: string;
   open: (e: Event) => void;
   add: (date: string, time?: string) => void;
+  pickDay?: (d: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scroller.current?.scrollTo?.(0, 7 * HOUR);
   }, [days[0]]);
+  const cols = { gridTemplateColumns: `56px repeat(${days.length}, minmax(0, 1fr))` };
   return (
     <div className="week">
-      <div className="weekhead">
+      <div className="weekhead" style={cols}>
         <span />
         {days.map((d) => (
-          <b key={d} className={d === today ? "today" : ""}>
+          <button key={d} className={"dayhead" + (d === today ? " today" : "")} onClick={() => pickDay?.(d)} disabled={!pickDay}>
             {fmtDay(d)}
-          </b>
+          </button>
         ))}
       </div>
-      <div className="allday">
+      <div className="allday" style={cols}>
         <small>All day</small>
         {days.map((d) => (
           <div key={d}>
             {shown
               .filter((e) => e.date === d && e.effective.length === 10)
               .map((e) => (
-                <button
-                  key={e.id}
-                  className={"chip " + cls(e.kind)}
-                  onClick={() => open(e)}
-                >
+                <button key={e.id} className={"chip " + cls(e.kind)} onClick={() => open(e)}>
                   {e.title}
                 </button>
               ))}
           </div>
         ))}
       </div>
-      <div className="hours" ref={scroller}>
+      <div className="hours" ref={scroller} style={cols}>
         <div className="gutter">
           {Array.from({ length: 24 }, (_, h) => (
             <small key={h} style={{ height: HOUR }}>
@@ -619,50 +579,35 @@ function WeekGrid({
           ))}
         </div>
         {days.map((d) => {
-          const timed = shown.filter(
-            (e) => e.date === d && e.effective.length > 10,
-          );
+          const timed = shown.filter((e) => e.date === d && e.effective.length > 10);
           return (
             <div
               key={d}
               className={"col" + (d === today ? " today" : "")}
               style={{ height: 24 * HOUR }}
+              title="Click an empty hour to add something"
               onClick={(ev) => {
                 if (ev.target !== ev.currentTarget) return;
                 const rect = ev.currentTarget.getBoundingClientRect();
-                const h = Math.max(
-                  0,
-                  Math.min(23, Math.floor((ev.clientY - rect.top) / HOUR)),
-                );
+                const h = Math.max(0, Math.min(23, Math.floor((ev.clientY - rect.top) / HOUR)));
                 add(d, String(h).padStart(2, "0") + ":00");
               }}
             >
               {timed.map((e, i) => {
-                const t = Temporal.Instant.from(
-                  new Date(e.effective).toISOString(),
-                ).toZonedDateTimeISO(zone());
+                const t = Temporal.Instant.from(new Date(e.effective).toISOString()).toZonedDateTimeISO(zone());
                 const start = t.hour * 60 + t.minute;
                 const len = Math.max(30, (e as Task).minutes || 30);
                 const overlaps = timed
                   .slice(0, i)
-                  .filter(
-                    (o) =>
-                      Math.abs(
-                        Date.parse(o.effective) - Date.parse(e.effective),
-                      ) <
-                      len * 60000,
-                  ).length;
+                  .filter((o) => Math.abs(Date.parse(o.effective) - Date.parse(e.effective)) < len * 60000).length;
                 return (
                   <button
                     key={e.id}
                     className={"chip " + cls(e.kind)}
                     style={{
                       top: (start / 60) * HOUR,
-                      height: Math.min(
-                        (len / 60) * HOUR,
-                        24 * HOUR - (start / 60) * HOUR,
-                      ),
-                      left: 2 + overlaps * 14,
+                      height: Math.min((len / 60) * HOUR, 24 * HOUR - (start / 60) * HOUR),
+                      left: 3 + overlaps * 16,
                     }}
                     onClick={() => open(e)}
                   >
@@ -678,273 +623,317 @@ function WeekGrid({
   );
 }
 
-export default function Planner(props: Props) {
-  const { events, busy, act, targets } = props;
-  const today = day(new Date().toISOString());
-  const [cursor, move] = useState(today);
-  const [view, setView] = useState("Agenda");
-  const [filter, setFilter] = useState(props.initialFilter);
-  const [creating, create] = useState<Task | null>(null);
-  const [focused, focus] = useState<string>("");
-  const [selected, pick] = useState("");
-  const shown = subset(events, filter);
-  const date = Temporal.PlainDate.from(cursor);
-  const base = view === "Month" ? date.with({ day: 1 }) : date;
-  const start = base.subtract({ days: base.dayOfWeek - 1 });
-  const days = Array.from({ length: view === "Month" ? 42 : 7 }, (_, i) =>
-    start.add({ days: i }).toString(),
+function YearView({
+  year,
+  shown,
+  today,
+  pickDay,
+}: {
+  year: number;
+  shown: Event[];
+  today: string;
+  pickDay: (d: string) => void;
+}) {
+  const counts = new Map<string, Event[]>();
+  for (const e of shown) counts.set(e.date, [...(counts.get(e.date) ?? []), e]);
+  return (
+    <div className="yearview">
+      {Array.from({ length: 12 }, (_, m) => {
+        const first = Temporal.PlainDate.from({ year, month: m + 1, day: 1 });
+        const start = first.subtract({ days: first.dayOfWeek - 1 });
+        const total = [...counts].filter(([d]) => d.startsWith(first.toString().slice(0, 7))).reduce((a, [, l]) => a + l.length, 0);
+        return (
+          <section key={m} className="minimonth">
+            <header>
+              <button className="link" onClick={() => pickDay(first.toString() + "|month")}>
+                {first.toLocaleString("en", { month: "long" })}
+              </button>
+              {total > 0 && <small>{total}</small>}
+            </header>
+            <div className="days">
+              {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+                <small key={i}>{d}</small>
+              ))}
+              {Array.from({ length: 42 }, (_, i) => {
+                const d = start.add({ days: i });
+                const v = d.toString();
+                const list = counts.get(v) ?? [];
+                const other = d.month !== m + 1;
+                return (
+                  <button
+                    key={v}
+                    className={(other ? "other " : "") + (v === today ? "today " : "") + (list.length && !other ? "has " + cls(list[0].kind) : "")}
+                    aria-label={niceDate(v, true) + (list.length ? `, ${list.length} items` : "")}
+                    title={list.map((e) => e.title).join("\n")}
+                    onClick={() => pickDay(v)}
+                    tabIndex={other ? -1 : 0}
+                  >
+                    {d.day}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+    </div>
   );
+}
+
+/* ---------- the calendar page ---------- */
+
+type View = "Day" | "Week" | "Month" | "Year" | "Agenda";
+export default function Planner({
+  initialFilter,
+  initialDate,
+  openSettings,
+}: {
+  initialFilter: string;
+  initialDate?: string;
+  openSettings: () => void;
+}) {
+  const app = useApp();
+  const { events, busy, act, targets, track, trackOf } = app;
+  const today = day(new Date().toISOString());
+  const [cursor, move] = useState(initialDate || today);
+  const [view, setView] = useState<View>(
+    () =>
+      initialDate ? "Day" : initialFilter ? "Agenda" : (localStorage.getItem("calendarView") as View) || "Month",
+  );
+  const [filter, setFilter] = useState(initialFilter);
+  const [creating, create] = useState<Task | null>(null);
+  const [focused, focus] = useState("");
+  const [jump, setJump] = useState(false);
+  const inTrack = events.filter((e) => track === "all" || !e.target || trackOf(e.target) === track || !trackOf(e.target));
+  const shown = subset(inTrack, filter);
+  const date = Temporal.PlainDate.from(cursor);
+  function changeView(v: View) {
+    setView(v);
+    localStorage.setItem("calendarView", v);
+  }
+  const days = (() => {
+    if (view === "Day") return [cursor];
+    const base = view === "Month" ? date.with({ day: 1 }) : date;
+    const start = base.subtract({ days: base.dayOfWeek - 1 });
+    return Array.from({ length: view === "Month" ? 42 : 7 }, (_, i) => start.add({ days: i }).toString());
+  })();
   const current = focused ? events.find((e) => e.id === focused) : undefined;
   function travel(n: number) {
-    move(
-      n
-        ? date.add(view === "Week" ? { weeks: n } : { months: n }).toString()
-        : today,
-    );
-    pick("");
+    if (!n) return move(today);
+    const step =
+      view === "Day" ? { days: n } : view === "Week" ? { weeks: n } : view === "Year" ? { years: n } : { months: n };
+    move(date.add(step).toString());
   }
   function add(on: string, time = "") {
     focus("");
     create(blank(on, time));
   }
-  function open(e: Event) {
-    create(null);
-    focus(e.id);
+  function pickDay(v: string) {
+    if (v.endsWith("|month")) {
+      move(v.slice(0, 10));
+      changeView("Month");
+    } else {
+      move(v);
+      changeView("Day");
+    }
   }
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        focus("");
-        create(null);
-      }
-    };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, []);
   const title =
-    view === "Week"
-      ? fmtDay(days[0]) + " – " + fmtDay(days[6])
-      : date.toLocaleString("en", { month: "long", year: "numeric" });
-  const dayList = selected ? shown.filter((e) => e.date === selected) : [];
+    view === "Day"
+      ? date.toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+      : view === "Week"
+        ? fmtDay(days[0]) + " – " + fmtDay(days[6]) + " " + Temporal.PlainDate.from(days[6]).year
+        : view === "Year"
+          ? String(date.year)
+          : date.toLocaleString("en", { month: "long", year: "numeric" });
+  const counts = new Map<string, number>();
+  for (const e of shown) counts.set(e.date, (counts.get(e.date) ?? 0) + 1);
+  const kindCount = (k: string) => subset(inTrack, k).length;
   return (
     <div className="planner">
-      <header>
-        <nav className="views">
-          {["Agenda", "Week", "Month"].map((v) => (
-            <button
-              key={v}
-              aria-current={v === view ? "page" : undefined}
-              onClick={() => {
-                setView(v);
-                pick("");
-              }}
-            >
-              {v}
+      <aside className="calside">
+        <button id="add-record" className="primary wide" disabled={busy} onClick={() => add(view === "Day" ? cursor : today)}>
+          <Plus /> Add task, interview or deadline
+        </button>
+        <MonthPicker key={cursor.slice(0, 7)} value={cursor} onPick={pickDay} marks={(d) => counts.get(d) ?? 0} />
+        <h4>Show</h4>
+        <div className="kindlist" role="group" aria-label="Filter agenda">
+          {Object.entries(filters).map(([v, label]) => (
+            <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)} className={v ? cls(v === "Completed" ? "done" : v) : ""}>
+              <i className="dot" />
+              {label}
+              <b>{kindCount(v)}</b>
             </button>
           ))}
-        </nav>
-        <select
-          aria-label="Filter agenda"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          {Object.entries(filters).map(([v, label]) => (
-            <option key={v} value={v}>
-              {label}
-            </option>
-          ))}
           {["Overdue", "Today"].includes(filter) && (
-            <option value={filter}>{filter}</option>
+            <button aria-pressed onClick={() => setFilter("")}>
+              <i className="dot" />
+              {filter}
+              <b>{shown.length}</b>
+            </button>
           )}
-        </select>
-        <span className="spacer" />
-        <button
-          disabled={busy}
-          onClick={() =>
-            props.exportIcs(calendar(shown, targets), "applytrack-calendar")
-          }
-        >
-          Export to calendar
-        </button>
-        <button
-          id="add-task"
-          disabled={busy}
-          className="primary"
-          onClick={() => add(selected || today)}
-        >
-          + Add
-        </button>
-      </header>
+        </div>
+        <div className="calbuttons">
+          <button onClick={openSettings}>
+            <Bell /> Reminders
+          </button>
+          <button disabled={busy} onClick={() => app.exportIcs(calendar(shown, targets), "applytrack-calendar")}>
+            <Download /> Export (.ics)
+          </button>
+        </div>
+      </aside>
+      <div className="calmain">
+        <header className="calhead">
+          <div className="nav">
+            <button className="icon" aria-label="Previous period" onClick={() => travel(-1)} hidden={view === "Agenda"}>
+              <ChevronLeft />
+            </button>
+            <button onClick={() => travel(0)}>Today</button>
+            <button className="icon" aria-label="Next period" onClick={() => travel(1)} hidden={view === "Agenda"}>
+              <ChevronRight />
+            </button>
+            {view !== "Agenda" && (
+              <span className="jumpwrap">
+                <button className="caltitle" aria-label={"Jump to a date, now showing " + title} onClick={() => setJump(!jump)}>
+                  <CalendarDays /> {title}
+                </button>
+                {jump && (
+                  <div className="popover datepop inline-pop">
+                    <MonthPicker
+                      value={cursor}
+                      onPick={(v) => {
+                        move(v);
+                        setJump(false);
+                      }}
+                    />
+                  </div>
+                )}
+              </span>
+            )}
+            {view === "Agenda" && <b className="caltitle static">Everything ahead</b>}
+          </div>
+          <Segmented<View>
+            label="Calendar view"
+            value={view}
+            onChange={changeView}
+            options={(["Day", "Week", "Month", "Year", "Agenda"] as View[]).map((v) => ({ value: v, label: v }))}
+          />
+        </header>
+        {(view === "Day" || view === "Week") && (
+          <TimeGrid days={days} shown={shown} today={today} open={(e) => focus(e.id)} add={add} pickDay={view === "Week" ? pickDay : undefined} />
+        )}
+        {view === "Day" && (
+          <section className="daylist">
+            <header>
+              <h3>{shown.filter((e) => e.date === cursor).length ? "On this day" : "Nothing on this day"}</h3>
+              <button onClick={() => add(cursor)}>
+                <Plus /> Add on this day
+              </button>
+            </header>
+            {shown
+              .filter((e) => e.date === cursor)
+              .map((e) => (
+                <Row key={e.id} e={e} open={(x) => focus(x.id)} showDay={false} />
+              ))}
+          </section>
+        )}
+        {view === "Month" && (
+          <div className="calendar">
+            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+              <small key={d} className="dow">
+                {d}
+              </small>
+            ))}
+            {days.map((d) => {
+              const items = shown.filter((e) => e.date === d);
+              const other = !d.startsWith(cursor.slice(0, 7));
+              return (
+                <div
+                  key={d}
+                  className={"cell" + (d === today ? " today" : "") + (other ? " other" : "")}
+                  onDoubleClick={() => add(d)}
+                >
+                  <button className="daynum" aria-label={niceDate(d, true)} onClick={() => pickDay(d)}>
+                    {Number(d.slice(8))}
+                  </button>
+                  {items.slice(0, 3).map((e) => (
+                    <button key={e.id} className={"chip " + cls(e.kind)} onClick={() => focus(e.id)} title={e.title}>
+                      {e.effective.length > 10 && <b>{fmtTime(e)} </b>}
+                      {e.title}
+                    </button>
+                  ))}
+                  {items.length > 3 && (
+                    <button className="more" onClick={() => pickDay(d)}>
+                      +{items.length - 3} more
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {view === "Year" && <YearView year={date.year} shown={shown} today={today} pickDay={pickDay} />}
+        {view === "Agenda" &&
+          (shown.length ? (
+            group(shown).map(([name, list]) => (
+              <section key={name} className="agenda">
+                <h3>
+                  {name} <small>{list.length}</small>
+                </h3>
+                {list.map((e) => (
+                  <Row key={e.id} e={e} open={(x) => focus(x.id)} showDay={!["Today", "Tomorrow"].includes(name)} />
+                ))}
+              </section>
+            ))
+          ) : (
+            <div className="empty">
+              <CalendarDays />
+              <h2>{filter === "Completed" ? "Nothing completed yet" : "Nothing scheduled"}</h2>
+              <p>Use Add, or give your jobs and applications deadlines and follow-up dates.</p>
+            </div>
+          ))}
+      </div>
       {creating && (
-        <section className="pad panel" aria-label="New item">
+        <Modal open onClose={() => create(null)} busy={busy} title="Add to calendar" label="New item">
           <TaskForm
             key={creating.id}
             task={creating}
-            targets={targets}
-            busy={busy}
-            heading="New task, interview or deadline"
             onCancel={() => create(null)}
             onSave={async (task) => {
               const ok = await act({ kind: "Task", task });
               if (ok) {
                 create(null);
                 setFilter("");
-                pick("");
                 move(day(task.due));
               }
               return ok;
             }}
           />
-        </section>
+        </Modal>
       )}
-      {current && (
-        <Panel
-          key={current.id}
-          e={current}
-          props={props}
-          close={() => focus("")}
-        />
-      )}
-      {view !== "Agenda" && (
-        <div className="tools">
-          <button aria-label="Previous period" onClick={() => travel(-1)}>
-            ‹
-          </button>
-          <button onClick={() => travel(0)}>Today</button>
-          <button aria-label="Next period" onClick={() => travel(1)}>
-            ›
-          </button>
-          <b>{title}</b>
-        </div>
-      )}
-      {view === "Week" && (
-        <WeekGrid
-          days={days}
-          shown={shown}
-          today={today}
-          open={open}
-          add={add}
-        />
-      )}
-      {view === "Month" && (
-        <div className="calendar">
-          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-            <small key={d} className="dow">
-              {d}
-            </small>
-          ))}
-          {days.map((d) => {
-            const items = shown.filter((e) => e.date === d);
-            const other = !d.startsWith(cursor.slice(0, 7));
-            return (
-              <div
-                key={d}
-                className={
-                  "cell" +
-                  (d === today ? " today" : "") +
-                  (other ? " other" : "") +
-                  (selected === d ? " picked" : "")
-                }
-              >
-                <button
-                  className="daynum"
-                  aria-label={d}
-                  aria-pressed={selected === d}
-                  onClick={() => pick(selected === d ? "" : d)}
-                >
-                  {Number(d.slice(8))}
-                </button>
-                {items.slice(0, 3).map((e) => (
-                  <button
-                    key={e.id}
-                    className={"chip " + cls(e.kind)}
-                    onClick={() => open(e)}
-                  >
-                    {e.effective.length > 10 && <b>{fmtTime(e)} </b>}
-                    {e.title}
-                  </button>
-                ))}
-                {items.length > 3 && (
-                  <button className="more" onClick={() => pick(d)}>
-                    +{items.length - 3} more
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {view === "Month" && selected && (
-        <section className="daylist">
-          <header>
-            <h3>{fmtDay(selected)}</h3>
-            <button onClick={() => add(selected)}>+ Add on this day</button>
-          </header>
-          {!dayList.length && <p className="empty">Nothing on this day.</p>}
-          {dayList.map((e) => (
-            <Row key={e.id} e={e} props={props} open={open} showDay={false} />
-          ))}
-        </section>
-      )}
-      {view === "Agenda" &&
-        (shown.length ? (
-          group(shown).map(([name, list]) => (
-            <section key={name} className="agenda">
-              <h3>
-                {name} <small>{list.length}</small>
-              </h3>
-              {list.map((e) => (
-                <Row
-                  key={e.id}
-                  e={e}
-                  props={props}
-                  open={open}
-                  showDay={!["Today", "Tomorrow"].includes(name)}
-                />
-              ))}
-            </section>
-          ))
-        ) : (
-          <div className="empty">
-            {filter === "Completed"
-              ? "Nothing completed yet."
-              : "Nothing scheduled. Use + Add, or add deadlines and follow-up dates to your jobs and applications."}
-          </div>
-        ))}
-      <Settings {...props} />
+      {current && <ItemPanel key={current.id} e={current} close={() => focus("")} />}
     </div>
   );
 }
 
-/** Overview card: what needs attention today, with one-click actions. */
-export function TodayList({
-  events,
-  props,
-  openCalendar,
-}: {
-  events: Event[];
-  props: Omit<Props, "events" | "initialFilter" | "plan" | "exportIcs"> & {
-    plan: Plan;
-  };
-  openCalendar: (filter: string) => void;
-}) {
-  const open = subset(events, "");
+/** Dashboard card: what needs attention today, with one-click actions. */
+export function TodayList({ openCalendar }: { openCalendar: (filter: string) => void }) {
+  const app = useApp();
+  const inTrack = app.events.filter(
+    (e) => app.track === "all" || !e.target || !app.trackOf(e.target) || app.trackOf(e.target) === app.track,
+  );
+  const open = subset(inTrack, "");
   const overdue = open.filter((e) => e.state === "Overdue");
   const todays = open.filter((e) => e.state === "Today");
   const week = open.filter((e) => e.state === "Upcoming" && daysUntil(e) <= 7);
   const now = [...overdue, ...todays];
-  const rowProps = {
-    ...props,
-    events,
-    initialFilter: "",
-    exportIcs: async () => false,
-  } as Props;
+  const [focused, focus] = useState("");
+  const current = focused ? app.events.find((e) => e.id === focused) : undefined;
   return (
-    <section className="pad todaylist">
+    <section className="card todaylist">
       <header>
         <h2>Today</h2>
-        <nav>
-          <button onClick={() => openCalendar("Overdue")}>
+        <nav className="counts">
+          <button onClick={() => openCalendar("Overdue")} className={overdue.length ? "alert" : ""}>
             <b>{overdue.length}</b> Overdue
           </button>
           <button onClick={() => openCalendar("Today")}>
@@ -956,26 +945,20 @@ export function TodayList({
         </nav>
       </header>
       {!now.length && (
-        <p className="empty">
+        <p className="muted">
           Nothing due today.
-          {week[0] &&
-            " Next up: " + week[0].title + " · " + fmtDay(week[0].date) + "."}
+          {week[0] && " Next up: " + week[0].title + " · " + fmtDay(week[0].date) + "."}
         </p>
       )}
-      {now.slice(0, 8).map((e) => (
-        <Row
-          key={e.id}
-          e={e}
-          props={rowProps}
-          open={() => openCalendar("")}
-          showDay={e.state === "Overdue"}
-        />
+      {now.slice(0, 6).map((e) => (
+        <Row key={e.id} e={e} open={(x) => focus(x.id)} showDay={e.state === "Overdue"} />
       ))}
-      {now.length > 8 && (
+      {now.length > 6 && (
         <button className="link" onClick={() => openCalendar("")}>
-          {now.length - 8} more in the calendar →
+          {now.length - 6} more in the calendar →
         </button>
       )}
+      {current && <ItemPanel e={current} close={() => focus("")} />}
     </section>
   );
 }

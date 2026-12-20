@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Eye, Paperclip, X } from "lucide-react";
 import { accept, checkFile, size, type Doc } from "./Vault";
+import { Select } from "../ui/controls";
 
 /** What a CV or cover letter field holds while the job form is open. */
 export type Choice =
@@ -147,26 +148,24 @@ export default function Attach({
         choice.mode !== "text" && (
           <div className="inline">
             {native && options.length > 0 && (
-              <select
-                aria-label={`Choose saved ${label}`}
+              <Select
+                label={`Choose saved ${label}`}
                 value={choice.mode === "doc" ? choice.digest : ""}
-                onChange={(e) =>
-                  update(
-                    e.target.value
-                      ? { mode: "doc", digest: e.target.value }
-                      : { mode: "none" },
-                  )
+                onChange={(v) =>
+                  update(v ? { mode: "doc", digest: v } : { mode: "none" })
                 }
-              >
-                <option value="">
-                  {choice.mode === "file" ? "New file below" : "No file chosen"}
-                </option>
-                {options.map((d) => (
-                  <option key={d.digest} value={d.digest}>
-                    {d.filename} · {d.category} · {d.created.slice(0, 10)}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  {
+                    value: "",
+                    label: choice.mode === "file" ? "New file below" : "No file chosen",
+                  },
+                  ...options.map((d) => ({
+                    value: d.digest,
+                    label: d.filename,
+                    hint: d.category + " · added " + d.created.slice(0, 10),
+                  })),
+                ]}
+              />
             )}
             {current && (
               <button type="button" onClick={() => view(current)}>

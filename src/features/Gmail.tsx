@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Select, opts } from "../ui/controls";
 
 type Proposal = {
   event: string;
@@ -208,17 +209,16 @@ export default function Gmail({
             </p>
             <label>
               Sync schedule
-              <select
+              <Select
                 value={state.schedule}
                 disabled={!!pending}
-                onChange={(e) => run(e.target.value as Action)}
-              >
-                <option value="Manual">Manual only</option>
-                <option value="Startup">On launch</option>
-                <option value="Every15">
-                  On launch and every 15 minutes while open
-                </option>
-              </select>
+                onChange={(v) => run(v as Action)}
+                options={[
+                  { value: "Manual", label: "Manual only" },
+                  { value: "Startup", label: "On launch" },
+                  { value: "Every15", label: "On launch and every 15 minutes while open" },
+                ]}
+              />
             </label>
             <div className="inline">
               <button
@@ -491,8 +491,10 @@ function ReviewRow({
           <div className="inline">
             <label>
               Event
-              <select value={event} onChange={(v) => edit(v.target.value)}>
-                {[
+              <Select
+                value={event}
+                onChange={edit}
+                options={opts([
                   "Confirmation",
                   "Reply",
                   "Sent",
@@ -504,21 +506,20 @@ function ReviewRow({
                   "Admission",
                   "Funding",
                   "Uncertain",
-                ].map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
+                ])}
+              />
             </label>
             <label>
               Link to
-              <select value={target} onChange={(v) => link(v.target.value)}>
-                <option value="">Choose record</option>
-                {Array.from(targets, ([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <Select
+                searchable
+                value={target}
+                onChange={link}
+                options={[
+                  { value: "", label: "Choose record" },
+                  ...Array.from(targets, ([id, label]) => ({ value: id, label })),
+                ]}
+              />
             </label>
           </div>
           <p>

@@ -1,5 +1,6 @@
 mod content;
 mod oauth;
+pub(crate) use oauth::desktop_opener;
 pub mod review;
 mod sync;
 use crate::{privacy, storage::Storage};

@@ -174,7 +174,7 @@ fn callback(line: &str, state: &str) -> Option<Result<String>> {
         },
     )
 }
-pub(super) fn desktop_opener() -> Command {
+pub(crate) fn desktop_opener() -> Command {
     let mut command = Command::new("/usr/bin/xdg-open");
     for kind in ["CONFIG", "DATA", "CACHE"] {
         let original = format!("APPLYTRACK_DESKTOP_{kind}");

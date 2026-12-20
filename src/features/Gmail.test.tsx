@@ -157,8 +157,8 @@ it("links a TechNova confirmation only after approval, then permits undo", async
   fireEvent.click(await screen.findByText("Inspect sender"));
   fireEvent.click(await screen.findByText("Read once"));
   const approve = await screen.findByText("Approve import");
-  expect((screen.getByLabelText(/Link to/) as HTMLSelectElement).value).toBe(
-    "role",
+  expect(screen.getByRole("button", { name: /Link to/ }).textContent).toContain(
+    "TechNova Solutions",
   );
   expect(commit).not.toHaveBeenCalled();
   fireEvent.click(approve);

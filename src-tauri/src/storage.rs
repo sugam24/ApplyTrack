@@ -1,5 +1,6 @@
 const EVENTS: &str = include_str!("../migrations/007.sql");
 const FILES: &str = include_str!("../migrations/008.sql");
+const SERIALS: &str = include_str!("../migrations/009.sql");
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
 const PRIVACY: &str = include_str!("../migrations/005.sql");
@@ -92,7 +93,9 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<String> {
         if matches!(field.as_str(), "deadline" | "followUp") {
             chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")?;
         }
-        if field == "url" && !matches!(tauri::Url::parse(&value)?.scheme(), "http" | "https") {
+        if matches!(field.as_str(), "url" | "website")
+            && !matches!(tauri::Url::parse(&value)?.scheme(), "http" | "https")
+        {
             return Err("Invalid posting URL".into());
         }
         tx.execute(
@@ -219,6 +222,7 @@ pub struct Job {
     status: String,
     date: String,
     deleted: bool,
+    serial: i64,
     details: BTreeMap<String, String>,
     history: Vec<String>,
 }
@@ -318,7 +322,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -347,6 +351,9 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
         tx.execute("DELETE FROM gmail_session", [])?;
     }
     tx.execute_batch("DELETE FROM history; DELETE FROM jobs;")?;
+    if version(&tx)? >= 9 {
+        tx.execute_batch("DELETE FROM serials;")?;
+    }
     if version(&tx)? >= 3 {
         tx.execute_batch("DELETE FROM academics;")?;
     }
@@ -420,6 +427,21 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             dest.execute(rusqlite::params_from_iter(values))?;
         }
     }
+    // Numbers were assigned in the original order while copying. A copy that
+    // already has numbers keeps exactly those, so J3 stays J3 after a restore.
+    if version(&tx)? >= 9 && version(from)? >= 9 {
+        tx.execute("DELETE FROM serials", [])?;
+        let mut source = from.prepare("SELECT target,kind,n FROM serials ORDER BY rowid")?;
+        let mut rows = source.query([])?;
+        let mut dest = tx.prepare("INSERT INTO serials VALUES(?,?,?)")?;
+        while let Some(row) = rows.next()? {
+            dest.execute(params![
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?
+            ])?;
+        }
+    }
     verify(&tx)?;
     tx.commit()?;
     Ok(())
@@ -450,6 +472,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 8 {
             archive.execute_batch(FILES)?;
+        }
+        if version(db)? >= 9 {
+            archive.execute_batch(SERIALS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -610,16 +635,17 @@ impl Store {
             }
             tx.execute_batch(EVENTS)?;
             tx.execute_batch(FILES)?;
+            tx.execute_batch(SERIALS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
         }
         let mut db = connect(&path, &key, false)?;
         verify(&db)?;
-        if version(&db)? < 8 {
+        if version(&db)? < 9 {
             snapshot(
                 &db,
-                &dir.join(format!("before-v8-{}.db", Uuid::new_v4())),
+                &dir.join(format!("before-v9-{}.db", Uuid::new_v4())),
                 &key,
             )?;
             let tx = db.transaction()?;
@@ -642,7 +668,10 @@ impl Store {
                 tx.execute_batch(EVENTS)?;
                 crate::gmail::invalidate(&tx)?;
             }
-            tx.execute_batch(FILES)?;
+            if version(&tx)? == 7 {
+                tx.execute_batch(FILES)?;
+            }
+            tx.execute_batch(SERIALS)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -661,7 +690,7 @@ impl Store {
 
     fn jobs(&self) -> Result<Vec<Job>> {
         let mut stmt = self.db.prepare(
-            "SELECT id,company,title,status,applied,deleted FROM jobs ORDER BY rowid DESC",
+            "SELECT id,company,title,status,applied,deleted,coalesce(n,0) FROM jobs LEFT JOIN serials ON target=id ORDER BY jobs.rowid DESC",
         )?;
         let mut details = self
             .db
@@ -685,6 +714,7 @@ impl Store {
                 status: r.get(3)?,
                 date: r.get(4)?,
                 deleted: r.get(5)?,
+                serial: r.get(6)?,
                 history: events,
             })
         })?;
@@ -1278,7 +1308,7 @@ mod tests {
         let key = profile_key("desktop", true)?;
         let db = connect(&path, &key, true)?;
         verify(&db)?;
-        // 5 rehearses 0.6.0 to the current schema. 7 rehearses a same-schema
+        // 5 rehearses 0.6.0 to the current schema. 9 rehearses a same-schema
         // upgrade such as 1.0.0-rc.1 to 1.0.0, which must not migrate or snapshot.
         let from: i64 = std::env::var("APPLYTRACK_UPGRADE_FROM")
             .unwrap_or_else(|_| "5".into())
@@ -1286,13 +1316,13 @@ mod tests {
         let pre_upgrade = |profile: &Path| -> Result<Vec<PathBuf>> {
             Ok(fs::read_dir(profile)?
                 .flatten()
-                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v8-"))
+                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v9-"))
                 .map(|f| f.path())
                 .collect())
         };
         match std::env::var("APPLYTRACK_UPGRADE_STEP")?.as_str() {
-            "seed" if from == 7 => {
-                assert_eq!(version(&db)?, 8);
+            "seed" if from == 9 => {
+                assert_eq!(version(&db)?, 9);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 drop(db);
                 let db = connect(&path, &key, false)?;
@@ -1300,8 +1330,8 @@ mod tests {
                 save(&tx, None, sample())?;
                 tx.commit()?;
             }
-            "verify" if from == 7 => {
-                assert_eq!(version(&db)?, 8);
+            "verify" if from == 9 => {
+                assert_eq!(version(&db)?, 9);
                 assert!(pre_upgrade(&profile)?.is_empty());
                 let count:i64=db.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
                 assert_eq!(count, 1);
@@ -1324,11 +1354,11 @@ mod tests {
                 tx.commit()?;
             }
             "verify" => {
-                assert_eq!(version(&db)?, 8);
+                assert_eq!(version(&db)?, 9);
                 let snapshots = fs::read_dir(&profile)?.collect::<std::io::Result<Vec<_>>>()?;
                 let mut old = snapshots
                     .iter()
-                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v8-"));
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("before-v9-"));
                 let backup = connect(
                     &old.next().ok_or("Missing upgrade snapshot")?.path(),
                     &key,
@@ -1366,6 +1396,7 @@ mod tests {
             archived: false,
             links,
             body: Default::default(),
+            serial: 0,
         }
     }
 
@@ -1432,7 +1463,7 @@ mod tests {
         save(&old, None, sample())?;
         drop(old);
         let mut store = Store::open(tmp.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 8);
+        assert_eq!(version(&store.db)?, 9);
         let jobs = store.jobs()?;
         assert_eq!(jobs[0].details["jobId"], "TEST-42");
         store.change(Action::Academic {
@@ -1440,7 +1471,7 @@ mod tests {
         })?;
         let file = fs::read_dir(tmp.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
             .unwrap();
         let source = connect(&file.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 2);
@@ -1507,7 +1538,7 @@ mod tests {
         drop(old);
         let open = || Store::open(dir.clone(), |_| Ok("synthetic".into()));
         let store = open()?;
-        assert_eq!(version(&store.db)?, 8);
+        assert_eq!(version(&store.db)?, 9);
         assert_eq!(store.jobs()?.len(), 1);
         let mut config = serde_json::to_value(privacy::load(&store.db)?)?;
         config["blocked"] = serde_json::json!(["do-not-read@example.test"]);
@@ -1524,7 +1555,7 @@ mod tests {
         assert_eq!(serde_json::to_value(privacy::load(&clean.db)?)?, config);
         let older = fs::read_dir(&dir)?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
             .unwrap();
         let source = connect(&older.path(), "synthetic", true)?;
         assert_eq!(version(&source)?, 4);
@@ -1542,7 +1573,7 @@ mod tests {
         privacy::Policy::default().save(&old)?;
         drop(old);
         let store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 8);
+        assert_eq!(version(&store.db)?, 9);
         store
             .db
             .execute("INSERT INTO gmail_session VALUES(1,'synthetic state')", [])?;
@@ -1604,7 +1635,7 @@ mod tests {
         let db_file = root.join("Data/applytrack.db");
         assert!(fs::read(&db_file)?.starts_with(b"SQLite format 3"));
         assert_eq!(store.jobs()?.len(), 1);
-        assert_eq!(version(&store.db)?, 8);
+        assert_eq!(version(&store.db)?, 9);
         let session: i64 = store.db.query_row("SELECT count(*) FROM gmail_session", [], |r| r.get(0))?;
         assert_eq!(session, 1, "a connected Gmail account stays connected");
         assert_eq!(fs::read(root.join("Documents/CVs/Synthetic CV.pdf"))?, pdf);
@@ -1727,6 +1758,83 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn reference_numbers_follow_the_order_added_and_survive_upgrade_and_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+        for sql in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL, EVENTS, FILES] {
+            old.execute_batch(sql)?
+        }
+        for title in ["First", "Second", "Third"] {
+            save(&old, None, Draft { title: title.into(), ..sample() })?;
+        }
+        academic::save(&old, academic_record("University", "Example University", "Researching", vec![]))?;
+        drop(old);
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 9);
+        let numbers = |store: &Store| -> Result<Vec<(String, i64)>> {
+            Ok(store.jobs()?.into_iter().map(|j| (j.title, j.serial)).collect())
+        };
+        assert_eq!(
+            numbers(&store)?,
+            [("Third".into(), 3), ("Second".into(), 2), ("First".into(), 1)]
+        );
+        assert_eq!(academic::list(&store.db)?[0].serial, 1);
+        store.change(Action::Save { id: None, draft: Draft { title: "Fourth".into(), ..sample() }, uploads: vec![] })?;
+        store.change(Action::Academic { record: academic_record("Scholarship", "Example Award", "Discovered", vec![]) })?;
+        assert_eq!(numbers(&store)?[0], ("Fourth".into(), 4));
+        assert_eq!(academic::list(&store.db)?[0].serial, 2);
+        // Editing never renumbers.
+        let id = store.jobs()?[3].id.clone();
+        store.change(Action::Save { id: Some(id), draft: Draft { title: "First edited".into(), ..sample() }, uploads: vec![] })?;
+        assert_eq!(numbers(&store)?[3], ("First edited".into(), 1));
+        let current = numbers(&store)?;
+        let archive = dir.path().join("portable.db");
+        snapshot(&store.db, &archive, "synthetic recovery")?;
+        let mut fresh = Store::open(dir.path().join("fresh"), |_| Ok("other".into()))?;
+        fresh.change(add())?;
+        fresh.restore(&connect(&archive, "synthetic recovery", true)?)?;
+        assert_eq!(numbers(&fresh)?, current);
+        fresh.change(add())?;
+        assert_eq!(numbers(&fresh)?[0].1, 5);
+        // An older copy without numbers is numbered in its original order.
+        let before = fs::read_dir(dir.path())?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
+            .ok_or("Missing upgrade snapshot")?;
+        fresh.restore(&connect(&before.path(), "synthetic", true)?)?;
+        assert_eq!(
+            numbers(&fresh)?,
+            [("Third".into(), 3), ("Second".into(), 2), ("First".into(), 1)]
+        );
+        Ok(())
+    }
+    #[test]
+    fn academic_notes_and_links_are_checked() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut record = academic_record("Professor", "Example Professor", "Shortlisted", vec![]);
+        record.body.resources.push(academic::Resource {
+            kind: "Link".into(),
+            title: "Paper".into(),
+            value: "https://example.test/paper.pdf".into(),
+        });
+        record.body.resources.push(academic::Resource {
+            kind: "SOP".into(),
+            title: "Statement of purpose".into(),
+            value: "Draft text".into(),
+        });
+        store.change(Action::Academic { record })?;
+        assert_eq!(academic::list(&store.db)?[0].body.resources.len(), 2);
+        let mut bad = academic_record("Professor", "Another", "Shortlisted", vec![]);
+        bad.body.resources.push(academic::Resource {
+            kind: "Link".into(),
+            title: "Script".into(),
+            value: "javascript:alert(1)".into(),
+        });
+        assert!(store.change(Action::Academic { record: bad }).is_err());
+        Ok(())
+    }
+    #[test]
     fn upgrade_and_restore_v1() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let old = connect(&dir.path().join("jobs.db"), "test", false)?;
@@ -1734,7 +1842,7 @@ mod tests {
         old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0); INSERT INTO history(job,event) VALUES('legacy','Added');")?;
         drop(old);
         let mut store = Store::open(dir.path().into(), |_| Ok("test".into()))?;
-        assert_eq!(version(&store.db)?, 8);
+        assert_eq!(version(&store.db)?, 9);
         let original = store.jobs()?;
         assert_eq!(original[0].history.len(), 1);
         store.change(Action::Save {
@@ -1745,7 +1853,7 @@ mod tests {
         assert_eq!(store.jobs()?[0].details["jobId"], "TEST-42");
         let file = fs::read_dir(dir.path())?
             .flatten()
-            .find(|e| e.file_name().to_string_lossy().starts_with("before-v8-"))
+            .find(|e| e.file_name().to_string_lossy().starts_with("before-v9-"))
             .unwrap();
         store.restore(&connect(&file.path(), "test", true)?)?;
         assert_eq!(store.jobs()?, original);
@@ -1973,7 +2081,7 @@ pub(crate) fn bridge_call(
                 serde_json::to_value(crate::gmail::status(state)?).map_err(|e| e.to_string())
             }
             "background_mode" => Ok(serde_json::Value::Bool(false)),
-            "export_calendar" | "export_csv" | "quit" => Ok(serde_json::Value::Null),
+            "export_calendar" | "export_csv" | "quit" | "open_link" => Ok(serde_json::Value::Null),
             _ => Err(format!("Unknown command {command}")),
         }
     })())

@@ -10,6 +10,7 @@ import {
   type Job,
   type Draft,
 } from "./jobs";
+import { Select } from "../ui/controls";
 
 export default function Csv({
   jobs,
@@ -103,23 +104,20 @@ export default function Csv({
             {Object.entries(columns).map(([k, label]) => (
               <label key={k}>
                 {label}
-                <select
-                  value={file.mapping[k]}
-                  onChange={(e) => {
+                <Select
+                  value={String(file.mapping[k])}
+                  onChange={(v) => {
                     allow(false);
                     setFile({
                       ...file,
-                      mapping: { ...file.mapping, [k]: Number(e.target.value) },
+                      mapping: { ...file.mapping, [k]: Number(v) },
                     });
                   }}
-                >
-                  <option value={-1}>Ignore</option>
-                  {file.headers.map((h, i) => (
-                    <option key={i} value={i}>
-                      {i + 1}. {h}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "-1", label: "Ignore" },
+                    ...file.headers.map((h, i) => ({ value: String(i), label: i + 1 + ". " + h })),
+                  ]}
+                />
               </label>
             ))}
           </div>

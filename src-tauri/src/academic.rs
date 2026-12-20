@@ -26,6 +26,9 @@ pub struct Record {
     pub archived: bool,
     pub links: Vec<String>,
     pub body: Body,
+    /// The permanent number shown as A1, A2… Set by the database, never sent back.
+    #[serde(default)]
+    pub serial: i64,
 }
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Body {
@@ -33,6 +36,15 @@ pub struct Body {
     pub checklist: Vec<Item>,
     pub contacts: Vec<Contact>,
     pub recommenders: Vec<Recommender>,
+    /// Papers, links, notes and statements of purpose, in the order added.
+    #[serde(default)]
+    pub resources: Vec<Resource>,
+}
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Resource {
+    pub kind: String,
+    pub title: String,
+    pub value: String,
 }
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
@@ -108,6 +120,27 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
             date(value)?
         }
     }
+    if b.resources.len() > 500 {
+        return Err("Too many notes and links".into());
+    }
+    for r in &b.resources {
+        if r.title.trim().is_empty() || r.title.len() > 250 || r.value.len() > 200000 {
+            return Err("Each note or link needs a title".into());
+        }
+        match r.kind.as_str() {
+            "Link" => {
+                let url = tauri::Url::parse(r.value.trim())?;
+                if !matches!(url.scheme(), "http" | "https")
+                    || url.password().is_some()
+                    || !url.username().is_empty()
+                {
+                    return Err("Links must start with http:// or https://".into());
+                }
+            }
+            "Note" | "SOP" => {}
+            _ => return Err("Invalid note".into()),
+        }
+    }
     if b.checklist.iter().any(|i| i.text.trim().is_empty()) {
         return Err("Empty checklist item".into());
     }
@@ -135,8 +168,17 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
 }
 
 pub fn list(db: &Connection) -> Result<Vec<Record>> {
-    let mut stmt =
-        db.prepare("SELECT id,kind,name,status,body,archived FROM academics ORDER BY rowid DESC")?;
+    // Older copies being checked before an upgrade have no numbers yet.
+    let numbered: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='serials')",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut stmt = db.prepare(if numbered {
+        "SELECT a.id,a.kind,a.name,a.status,a.body,a.archived,coalesce(s.n,0) FROM academics a LEFT JOIN serials s ON s.target=a.id ORDER BY a.rowid DESC"
+    } else {
+        "SELECT id,kind,name,status,body,archived,0 FROM academics ORDER BY rowid DESC"
+    })?;
     let mut links =
         db.prepare("SELECT target FROM academic_links WHERE source=? ORDER BY rowid")?;
     let mut rows = stmt.query([])?;
@@ -153,6 +195,7 @@ pub fn list(db: &Connection) -> Result<Vec<Record>> {
             status: r.get(3)?,
             body: serde_json::from_str(&r.get::<_, String>(4)?)?,
             archived: r.get(5)?,
+            serial: r.get(6)?,
             links: targets,
         });
     }
@@ -175,7 +218,7 @@ pub fn save(tx: &Connection, record: Record) -> Result<()> {
     if kinds.get(&record.id).is_some_and(|k| *k != record.kind) {
         return Err("Cannot change record type".into());
     }
-    tx.execute("INSERT INTO academics VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,status=excluded.status,body=excluded.body,archived=excluded.archived",
+    tx.execute("INSERT INTO academics(id,kind,name,status,body,archived) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,status=excluded.status,body=excluded.body,archived=excluded.archived",
         params![record.id,record.kind,record.name.trim(),record.status,serde_json::to_string(&record.body)?,record.archived])?;
     tx.execute("DELETE FROM academic_links WHERE source=?", [&record.id])?;
     for target in record.links {

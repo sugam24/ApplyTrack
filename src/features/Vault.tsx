@@ -1,7 +1,19 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Eye, FolderOpen, Upload, Trash2, Link2 } from "lucide-react";
-import type { Targets } from "./Planner";
+import {
+  Eye,
+  FileText,
+  FolderOpen,
+  Link2,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type { Track, TrackView } from "./status";
+import { Modal, Select, opts } from "../ui/controls";
+
+export type Targets = Map<string, string>;
 export type Doc = {
   digest: string;
   filename: string;
@@ -54,6 +66,7 @@ export const size = (n: number) =>
   n < 1024 * 1024
     ? Math.max(1, Math.round(n / 1024)) + " KB"
     : (n / 1024 / 1024).toFixed(1) + " MB";
+
 type Props = {
   docs: Doc[];
   targets: Targets;
@@ -61,66 +74,169 @@ type Props = {
   folder?: string;
   run: (action: { kind: string; [key: string]: unknown }) => Promise<boolean>;
   view: (doc: Doc) => void;
+  /** Which track a linked record belongs to. */
+  trackOf?: (id: string) => Track | "";
+  track?: TrackView;
+  openRecord?: (id: string) => void;
 };
+
+/** Checkboxes for every job and application, grouped by track. */
 function Links({
   targets,
   ids = [],
+  trackOf,
   label,
 }: {
   targets: Targets;
   ids?: string[];
+  trackOf: (id: string) => Track | "";
   label: string;
 }) {
   const [filter, setFilter] = useState("");
-  const shown = [...targets].filter(([, name]) =>
-    name.toLowerCase().includes(filter.toLowerCase()),
-  );
+  const shown = [...targets].filter(([, name]) => name.toLowerCase().includes(filter.toLowerCase()));
+  const sections: [string, [string, string][]][] = [
+    ["Professional", shown.filter(([id]) => trackOf(id) === "professional")],
+    ["Academics", shown.filter(([id]) => trackOf(id) === "academic")],
+    ["Other", shown.filter(([id]) => !trackOf(id))],
+  ];
   return (
     <fieldset className="links">
       <legend>{label}</legend>
-      {targets.size > 8 && (
-        <input
-          type="search"
-          placeholder="Find a job or application"
-          aria-label="Find a record to link"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+      {targets.size > 6 && (
+        <div className="searchbox small">
+          <Search />
+          <input
+            type="search"
+            placeholder="Find a job or application"
+            aria-label="Find a record to link"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
       )}
-      <div className="options">
-        {shown.map(([id, name]) => (
-          <label key={id} className="inline">
-            <input
-              type="checkbox"
-              name="targets"
-              value={id}
-              defaultChecked={ids.includes(id)}
-            />
-            {name}
-          </label>
-        ))}
-        {!targets.size && (
-          <p>Add a job or academic application first, then link it here.</p>
-        )}
+      <div className="linkgroups">
+        {sections
+          .filter(([, list]) => list.length)
+          .map(([name, list]) => (
+            <div key={name}>
+              <small className="optgroup">{name}</small>
+              {list.map(([id, text]) => (
+                <label key={id} className="check">
+                  <input type="checkbox" name="targets" value={id} defaultChecked={ids.includes(id)} />
+                  {text}
+                </label>
+              ))}
+            </div>
+          ))}
+        {!targets.size && <p className="muted">Add a job or academic application first, then link it here.</p>}
       </div>
     </fieldset>
   );
 }
-export default function Vault({ docs, targets, busy, run, folder, view }: Props) {
+
+function AddDocument({ targets, busy, run, trackOf, onDone }: Props & { trackOf: (id: string) => Track | ""; onDone?: () => void }) {
   const [file, setFile] = useState<File>();
   const [category, setCategory] = useState("CV");
   const [note, message] = useState("");
-  const [query, search] = useState("");
-  const [type, only] = useState("");
   const [reading, read] = useState(false);
-  const [linking, editLinks] = useState("");
-  const [removing, confirmRemove] = useState("");
   function choose(next?: File) {
     setFile(next);
     message(next ? checkFile(next) : "");
     const guess = next && guessKind(next.name);
     if (guess) setCategory(guess);
   }
+  return (
+    <form
+      className="adddoc"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!file || reading) return;
+        const problem = checkFile(file);
+        if (problem) {
+          message(problem);
+          return;
+        }
+        const form = e.currentTarget,
+          data = new FormData(form);
+        read(true);
+        try {
+          if (
+            await run({
+              kind: "Document",
+              filename: file.name,
+              category,
+              encoded: await encode(file),
+              targets: data.getAll("targets"),
+            })
+          ) {
+            message(`Saved “${file.name}”.`);
+            form.reset();
+            setFile(undefined);
+            onDone?.();
+          }
+        } catch {
+          message("Unable to read this file.");
+        } finally {
+          read(false);
+        }
+      }}
+    >
+      <label
+        className={"drop" + (file ? " chosen" : "")}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          choose(e.dataTransfer.files[0]);
+        }}
+      >
+        <Upload />
+        <b>{file ? file.name : "Drop a file here or click to choose"}</b>
+        <small>{file ? size(file.size) : "PDF, Word, ODT, text or image · up to 20 MB"}</small>
+        <input
+          type="file"
+          aria-label="Choose document"
+          accept={accept}
+          onChange={(e) => {
+            choose(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      <label className="field">
+        <span className="flabel">Document type</span>
+        <Select value={category} onChange={setCategory} options={opts(kinds)} />
+      </label>
+      <Links targets={targets} trackOf={trackOf} label="Used for (optional)" />
+      {note && <p role="status">{note}</p>}
+      <footer className="formfoot">
+        <button className="primary" disabled={!file || busy || reading || !!checkFile(file)}>
+          {reading ? "Saving…" : "Save document"}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+const trackLabel: Record<string, string> = {
+  professional: "Professional",
+  academic: "Academics",
+  none: "Not used yet",
+};
+
+export default function Vault(props: Props) {
+  const { docs, targets, busy, run, folder, view } = props;
+  const trackOf = props.trackOf ?? (() => "" as const);
+  const track = props.track ?? "all";
+  const [query, search] = useState("");
+  const [type, only] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [linking, editLinks] = useState<Doc>();
+  const [removing, confirmRemove] = useState("");
+  const [note, message] = useState("");
+  const tracksOf = (d: Doc) => {
+    const set = new Set(d.links.map(trackOf).filter(Boolean));
+    return set.size ? [...set] : ["none"];
+  };
   const selected = docs.filter(
     (d) =>
       (!type || d.category === type) &&
@@ -129,218 +245,171 @@ export default function Vault({ docs, targets, busy, run, folder, view }: Props)
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
+  const order = track === "all" ? ["professional", "academic", "none"] : [track, "none"];
+  const sections = order
+    .map((t) => [t, selected.filter((d) => tracksOf(d).includes(t))] as const)
+    .filter(([t, list]) => list.length || (t !== "none" && track !== "all"));
   return (
     <div className="vault">
+      <div className="toolbar">
+        <div className="searchbox">
+          <Search />
+          <input
+            id="page-search"
+            type="search"
+            placeholder="Search by file name or where it was used"
+            aria-label="Search documents"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+        <Select
+          compact
+          label="Filter by type"
+          value={type}
+          onChange={only}
+          options={[{ value: "", label: "All types" }, ...opts(kinds)]}
+        />
+        <button id="add-record" className="primary" disabled={busy} onClick={() => setAdding(true)}>
+          <Plus /> Add document
+        </button>
+      </div>
       {folder && (
         <p className="folder">
-          Each file is a normal file in{" "}
-          <code>{folder}/Documents</code>, sorted into folders by type.
+          Files live as normal files in <code>{folder}/Documents</code>.
           <button
+            className="link"
             onClick={() =>
-              invoke("document_file", { digest: null, action: "folder" }).catch(
-                (e) => message(String(e)),
-              )
+              invoke("document_file", { digest: null, action: "folder" }).catch((e) => message(String(e)))
             }
           >
             <FolderOpen /> Open folder
           </button>
         </p>
       )}
-      <section className="pad">
-        <h2>Add a document</h2>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!file || reading) return;
-            const problem = checkFile(file);
-            if (problem) {
-              message(problem);
-              return;
-            }
-            const form = e.currentTarget,
-              data = new FormData(form);
-            read(true);
-            try {
+      {note && <p role="status">{note}</p>}
+      {!docs.length && (
+        <div className="empty">
+          <FileText />
+          <h2>No documents yet</h2>
+          <p>Add your CV, cover letters, statements of purpose and transcripts. Then link each one to where you used it.</p>
+          <AddDocument {...props} trackOf={trackOf} />
+        </div>
+      )}
+      {docs.length > 0 && !selected.length && <div className="empty">No documents match.</div>}
+      {docs.length > 0 &&
+        sections.map(([t, list]) => (
+          <section key={t} className="docsection">
+            <h2>
+              {trackLabel[t]} <small>{list.length}</small>
+            </h2>
+            {!list.length && <p className="muted">No documents used for {trackLabel[t].toLowerCase()} yet.</p>}
+            <div className="doccards">
+              {list.map((d) => {
+                const used = d.links.filter((id) => t === "none" || trackOf(id) === t || !trackOf(id));
+                return (
+                  <article key={d.digest} className="doc">
+                    <header>
+                      <span className={"docicon c-" + d.category.toLowerCase().replace(/\W+/g, "-")}>
+                        <FileText />
+                      </span>
+                      <div>
+                        <button className="link name" title={"View " + d.filename} onClick={() => view(d)}>
+                          {d.filename}
+                        </button>
+                        <small>
+                          {d.category} · {size(d.size)} · added {d.created.slice(0, 10)}
+                        </small>
+                      </div>
+                    </header>
+                    <div className="usedfor">
+                      <span className="k">Used for</span>
+                      {used.length ? (
+                        used.map((id) => (
+                          <button
+                            key={id}
+                            className={"usechip " + (trackOf(id) || "")}
+                            disabled={!props.openRecord}
+                            onClick={() => props.openRecord?.(id)}
+                          >
+                            {targets.get(id) ?? "Removed record"}
+                          </button>
+                        ))
+                      ) : (
+                        <span className="muted">Not linked to any job or application</span>
+                      )}
+                    </div>
+                    <footer>
+                      <button onClick={() => view(d)}>
+                        <Eye /> View
+                      </button>
+                      <button disabled={busy} onClick={() => editLinks(d)}>
+                        <Link2 /> Used for…
+                      </button>
+                      <button
+                        className="icon"
+                        disabled={busy}
+                        aria-label={"Remove " + d.filename}
+                        title="Remove"
+                        onClick={() => confirmRemove(d.digest)}
+                      >
+                        <Trash2 />
+                      </button>
+                    </footer>
+                    {removing === d.digest && (
+                      <p role="alert" className="callout warn">
+                        Remove “{d.filename}” from ApplyTrack? The file moves to your desktop Trash, so you can still get it back.
+                        <span className="inline">
+                          <button
+                            className="danger"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (await run({ kind: "Unfile", digest: d.digest })) confirmRemove("");
+                            }}
+                          >
+                            Remove
+                          </button>
+                          <button onClick={() => confirmRemove("")}>Keep</button>
+                        </span>
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      <Modal open={adding} onClose={() => setAdding(false)} busy={busy} title="Add a document">
+        {adding && <AddDocument {...props} trackOf={trackOf} onDone={() => setAdding(false)} />}
+      </Modal>
+      <Modal open={!!linking} onClose={() => editLinks(undefined)} busy={busy} title={linking ? "Where “" + linking.filename + "” was used" : ""} label="Used for">
+        {linking && (
+          <form
+            key={linking.digest}
+            onSubmit={async (e) => {
+              e.preventDefault();
               if (
                 await run({
-                  kind: "Document",
-                  filename: file.name,
-                  category,
-                  encoded: await encode(file),
-                  targets: data.getAll("targets"),
+                  kind: "Link",
+                  digest: linking.digest,
+                  targets: new FormData(e.currentTarget).getAll("targets"),
                 })
-              ) {
-                message(`Saved “${file.name}”.`);
-                form.reset();
-                setFile(undefined);
-              }
-            } catch {
-              message("Unable to read this file.");
-            } finally {
-              read(false);
-            }
-          }}
-        >
-          <label
-            className={"drop" + (file ? " chosen" : "")}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              choose(e.dataTransfer.files[0]);
+              )
+                editLinks(undefined);
             }}
           >
-            <Upload />
-            <b>{file ? file.name : "Drop a file here or click to choose"}</b>
-            <small>
-              {file
-                ? size(file.size)
-                : "PDF, Word, ODT, text or image · up to 20 MB"}
-            </small>
-            <input
-              type="file"
-              aria-label="Choose document"
-              accept={accept}
-              onChange={(e) => {
-                choose(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          <label>
-            Document type
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              {kinds.map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-          </label>
-          <Links targets={targets} label="Used for (optional)" />
-          <button
-            className="primary"
-            disabled={!file || busy || reading || !!checkFile(file)}
-          >
-            {reading ? "Saving…" : "Save document"}
-          </button>
-          {note && <p role="status">{note}</p>}
-        </form>
-      </section>
-      <h2>Your documents ({docs.length})</h2>
-      <section>
-        <div className="tools">
-          <input
-            type="search"
-            placeholder="Search by file name or linked job"
-            aria-label="Search documents"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <select
-            aria-label="Filter by type"
-            value={type}
-            onChange={(e) => only(e.target.value)}
-          >
-            <option value="">All types</option>
-            {kinds.map((k) => (
-              <option key={k}>{k}</option>
-            ))}
-          </select>
-        </div>
-        {!selected.length && (
-          <div className="empty">
-            {docs.length
-              ? "No documents match."
-              : "No documents yet. Add your CV above."}
-          </div>
-        )}
-        {selected.map((d) => (
-          <article key={d.digest} className="doc">
-            <header>
-              <button
-                className="link"
-                title="View"
-                onClick={() => view(d)}
-              >
-                <b>{d.filename}</b>
+            <Links ids={linking.links} targets={targets} trackOf={trackOf} label="Tick every job or application it was sent with" />
+            <footer className="formfoot">
+              <button type="button" onClick={() => editLinks(undefined)}>
+                Cancel
               </button>
-              <div className="inline">
-                <button onClick={() => view(d)}>
-                  <Eye /> View
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    editLinks(linking === d.digest ? "" : d.digest)
-                  }
-                  aria-expanded={linking === d.digest}
-                >
-                  <Link2 /> Linked to
-                </button>
-                <button
-                  disabled={busy}
-                  aria-label={"Remove " + d.filename}
-                  title="Remove"
-                  onClick={() => confirmRemove(d.digest)}
-                >
-                  <Trash2 />
-                </button>
-              </div>
-            </header>
-            <small>
-              {d.category} · added {d.created.slice(0, 10)} · {size(d.size)}
-            </small>
-            <p>
-              {d.links.map((id) => targets.get(id) ?? "Removed record").join(" · ") ||
-                "Not linked to any job or application"}
-            </p>
-            {removing === d.digest && (
-              <p role="alert" className="confirm">
-                Remove “{d.filename}” from ApplyTrack? The file moves to your
-                desktop Trash, so you can still get it back.{" "}
-                <button
-                  className="danger"
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await run({ kind: "Unfile", digest: d.digest }))
-                      confirmRemove("");
-                  }}
-                >
-                  Remove
-                </button>
-                <button onClick={() => confirmRemove("")}>Keep</button>
-              </p>
-            )}
-            {linking === d.digest && (
-              <form
-                key={d.links.join()}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (
-                    await run({
-                      kind: "Link",
-                      digest: d.digest,
-                      targets: new FormData(e.currentTarget).getAll("targets"),
-                    })
-                  )
-                    editLinks("");
-                }}
-              >
-                <Links ids={d.links} targets={targets} label="Linked to" />
-                <div className="inline">
-                  <button className="primary" disabled={busy}>
-                    Save links
-                  </button>
-                  <button type="button" onClick={() => editLinks("")}>
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-          </article>
-        ))}
-      </section>
+              <button className="primary" disabled={busy}>
+                Save
+              </button>
+            </footer>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

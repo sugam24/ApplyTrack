@@ -195,6 +195,28 @@ pub async fn export_calendar(ics: String, name: String) -> std::result::Result<(
     .map_err(|e| e.to_string())
 }
 
+/// Only plain web addresses open, never files or other schemes.
+fn web_link(url: &str) -> Option<tauri::Url> {
+    let parsed = tauri::Url::parse(url.trim()).ok()?;
+    (matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none())
+    .then_some(parsed)
+}
+
+/// Opens a saved website, posting or paper link in the default browser.
+#[tauri::command]
+pub async fn open_link(url: String) -> std::result::Result<(), String> {
+    let link = web_link(&url).ok_or("Only http and https links can be opened.")?;
+    let mut child = crate::gmail::desktop_opener()
+        .arg(link.as_str())
+        .spawn()
+        .map_err(|_| "Could not open your browser.".to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +231,10 @@ mod tests {
         assert!(entry(Path::new("relative")).is_err());
         assert!(valid_calendar("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
         assert!(!valid_calendar("<html>"));
+        assert!(web_link("https://example.test/paper").is_some());
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "https://user:pw@example.test", "example.test"] {
+            assert!(web_link(bad).is_none(), "{bad}");
+        }
         Ok(())
     }
 }

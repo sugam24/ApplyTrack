@@ -1,0 +1,229 @@
+/* Smaller pages: Organizations, Trash & archive, Import & export, Settings. */
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Building2, FolderOpen, Plus, Search } from "lucide-react";
+import { norm, type Job } from "./jobs";
+import { jobTag } from "./status";
+import { GroupBadge, LinkOut, Tag, useApp } from "../app/context";
+import { Field, Menu, Modal, Segmented, Toggle } from "../ui/controls";
+import { ArchivedAcademics, Universities } from "./Academics";
+import { TrashJobs, companySites } from "./Jobs";
+
+export function Organizations() {
+  const app = useApp();
+  const { pair, busy } = app;
+  const [query, search] = useState("");
+  const [renaming, rename] = useState<Job[]>();
+  const [problem, report] = useState("");
+  const live = app.jobs.filter((j) => !j.deleted);
+  const companies = new Map<string, Job[]>();
+  for (const j of live) {
+    const k = norm(j.company);
+    companies.set(k, [...(companies.get(k) ?? []), j]);
+  }
+  const sites = companySites(live);
+  const shown = [...companies]
+    .filter(([k, roles]) => (k + " " + roles.map((r) => r.title).join(" ")).includes(norm(query)))
+    .sort(([a], [b]) => a.localeCompare(b));
+  return (
+    <>
+      <div className="toolbar">
+        <div className="searchbox">
+          <Search />
+          <input
+            id="page-search"
+            aria-label={pair === "professional" ? "Search companies" : "Search universities"}
+            placeholder={pair === "professional" ? "Find a company" : "Find a university or country"}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+        <button
+          id="add-record"
+          className="primary"
+          disabled={busy}
+          onClick={() => (pair === "professional" ? app.editJob() : app.newAcademic("University"))}
+        >
+          <Plus /> {pair === "professional" ? "Add job" : "Add university"}
+        </button>
+      </div>
+      {pair === "academic" ? (
+        <Universities query={query} />
+      ) : !shown.length ? (
+        <div className="empty">
+          <Building2 />
+          <h2>{live.length ? "No matching companies" : "No companies yet"}</h2>
+          <p>Companies appear here as you add jobs.</p>
+        </div>
+      ) : (
+        <div className="cards">
+          {shown.map(([key, roles]) => (
+            <article
+              key={key}
+              className="orgcard"
+              onClick={() => app.go("Applications", { query: roles[0].company })}
+            >
+              <header>
+                <span className="orgicon">
+                  <Building2 />
+                </span>
+                <div>
+                  <h3>{roles[0].company}</h3>
+                  <small>
+                    {roles.length} {roles.length === 1 ? "role" : "roles"}
+                  </small>
+                </div>
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Menu
+                    label={"Actions for " + roles[0].company}
+                    disabled={busy}
+                    items={[
+                      { label: "Add a job here", onClick: () => app.editJob(undefined, roles[0].company) },
+                      { label: "Rename company", onClick: () => { report(""); rename(roles); } },
+                    ]}
+                  />
+                </span>
+              </header>
+              {sites.get(key) && <LinkOut url={sites.get(key)!} />}
+              <ul className="rolelist">
+                {roles.map((j) => (
+                  <li key={j.id}>
+                    <Tag value={jobTag(j)} track="professional" />
+                    <span>{j.title}</span>
+                    <GroupBadge kind="Job" status={j.status} />
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+      )}
+      <Modal open={!!renaming} onClose={() => rename(undefined)} busy={busy} title="Rename company">
+        {renaming && (
+          <form
+            className="recordform"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get("name")).trim();
+              if (!name) return;
+              if (norm(name) !== norm(renaming[0].company) && companies.has(norm(name))) {
+                report("A company with this name already exists.");
+                return;
+              }
+              if (await app.run({ kind: "Rename", ids: renaming.map((j) => j.id), name })) rename(undefined);
+            }}
+          >
+            <Field label="New company name">
+              <input name="name" maxLength={250} required autoFocus defaultValue={renaming[0].company} />
+            </Field>
+            <p className="muted">This renames it on {renaming.length} {renaming.length === 1 ? "job" : "jobs"}. Each keeps a note of the old name in its history.</p>
+            {problem && <p role="alert" className="callout danger">{problem}</p>}
+            <footer className="formfoot">
+              <button type="button" onClick={() => rename(undefined)}>Cancel</button>
+              <button className="primary" disabled={busy}>Rename</button>
+            </footer>
+          </form>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+export function TrashPage() {
+  const { pair } = useApp();
+  return (
+    <>
+      <p className="muted">
+        {pair === "professional"
+          ? "Jobs in the trash are kept with their history until you restore them."
+          : "Archived programs, scholarships, professors and universities stay here with everything they held."}
+      </p>
+      {pair === "professional" ? <TrashJobs /> : <ArchivedAcademics />}
+    </>
+  );
+}
+
+export function SettingsPage({
+  theme,
+  setTheme,
+  large,
+  setLarge,
+  version,
+  mail,
+  verified,
+  showIntro,
+}: {
+  theme: string;
+  setTheme: (t: string) => void;
+  large: boolean;
+  setLarge: (v: boolean) => void;
+  version: string;
+  mail: string;
+  verified: string | null;
+  showIntro: () => void;
+}) {
+  const app = useApp();
+  const { native, busy, folder } = app;
+  return (
+    <div className="settings">
+      <section className="card">
+        <h2>Appearance</h2>
+        <Field label="Theme" group>
+          <Segmented
+            label="Appearance"
+            value={theme}
+            onChange={setTheme}
+            options={["System", "Light", "Dark"].map((t) => ({ value: t, label: t }))}
+          />
+        </Field>
+        <Toggle label="Larger text" checked={large} onChange={setLarge} />
+        <button onClick={showIntro}>Show the getting started card</button>
+      </section>
+      <section className="card">
+        <h2>Keyboard</h2>
+        <dl className="keys">
+          <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Search the current page</dd></div>
+          <div><dt><kbd>Ctrl</kbd> <kbd>N</kbd></dt><dd>Add a record on the current page</dd></div>
+          <div><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Save the open form</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Close a window or menu</dd></div>
+        </dl>
+      </section>
+      {native && (
+        <section className="card">
+          <h2>Your data</h2>
+          <p>
+            Everything lives in <code>{folder}</code>: documents, records (a normal SQLite file in Data) and daily copies
+            in Backups. Uninstalling ApplyTrack never touches this folder.
+          </p>
+          <p className="muted">
+            {verified ? "Last automatic copy · " + verified + " UTC" : "No automatic copy yet. One is made each day you use ApplyTrack."}
+          </p>
+          <div className="inline">
+            <button onClick={() => invoke("document_file", { digest: null, action: "folder" }).catch((e) => app.notify(String(e)))}>
+              <FolderOpen /> Open ApplyTrack folder
+            </button>
+            <button disabled={busy} className="primary" onClick={() => app.run({ kind: "Export" })}>
+              Save a backup copy…
+            </button>
+          </div>
+          <h3>Restore</h3>
+          <p className="muted">
+            Restoring replaces all current records with the copy you choose. Your current records are saved to Backups
+            first, and Gmail disconnects until you reconnect it.
+          </p>
+          <div className="inline">
+            <button disabled={busy} onClick={() => app.run({ kind: "LocalRestore" })}>
+              Restore a daily copy…
+            </button>
+            <button disabled={busy} onClick={() => app.run({ kind: "Import" })}>
+              Restore from a backup file…
+            </button>
+          </div>
+        </section>
+      )}
+      <p className="muted small">
+        ApplyTrack {version} · {mail}
+      </p>
+    </div>
+  );
+}
