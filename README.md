@@ -1,6 +1,6 @@
 # ApplyTrack
 
-Offline-first Linux application tracker. Desktop version 1.4.0 keeps jobs, academics, tasks, documents and privacy rules in one visible folder, `~/Documents/ApplyTrack`. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
+Offline-first Linux application tracker. Desktop version 1.5.0 keeps jobs, academics, tasks, documents and privacy rules in one visible folder, `~/Documents/ApplyTrack`. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
 
 ## Test profile
 
@@ -13,7 +13,7 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.4.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.5.0_amd64.deb
 ```
 
 Installing 1.0.0 over the 1.0.0-rc.1 package (Debian version `1.0.0~rc.1`) is a normal apt upgrade with the same database format. No migration or pre-upgrade snapshot is needed.
@@ -66,7 +66,7 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.4.0_amd64.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.5.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React runs ten synthetic privacy checks and sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.
@@ -158,13 +158,13 @@ In **Jobs**, expand **Table options & bulk changes** to choose sorting, save a s
 On Wayland, build the Rust tests as described above. Use the executable path printed by Cargo on the Running unittests line, relative to src-tauri. From the repository root run the following, replacing HASH with that build's suffix.
 
 ```bash
-scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.4.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.5.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
 ```
 
 To rehearse a same-schema upgrade from the release candidate, add `same-schema`. It also checks that no migration snapshot is created and that a portable backup restores into a fresh profile.
 
 ```bash
-scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.4.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH same-schema
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.5.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH same-schema
 ```
 
 Use trusted local builds only. The script opens and stops three desktop windows in a temporary home with a private D-Bus and keyring. Leave those windows alone while the Rust test seeds a synthetic job, verifies the upgrade from schema 5 to 7 and restores the pre-upgrade snapshot. The script removes its temporary profile on exit.

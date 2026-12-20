@@ -35,6 +35,7 @@ import Csv from "./features/Csv";
 import Dashboard from "./features/Dashboard";
 import JobsPage, { JobForm, JobPanel } from "./features/Jobs";
 import { Organizations, SettingsPage, TrashPage } from "./features/Pages";
+import { asText, report, type Report } from "./features/Export";
 import DropsPage, { DropForm, dropTag, type CvDrop, type DropUpload } from "./features/Drops";
 import { academicTag, defaultCountries, groupOf, jobTag, type Track, type TrackView } from "./features/status";
 import {
@@ -373,6 +374,40 @@ export default function App() {
     setPlan((p) => ({ ...p, countries: list }));
     return true;
   }
+  /* ---------- export one record ---------- */
+  const [printing, setPrinting] = useState<Report | null>(null);
+  async function exportRecord(id: string, format: "text" | "pdf") {
+    const r = report(id, { jobs: records, academics, drops, docs, plan, targets });
+    if (!r) return;
+    if (format === "pdf") {
+      setPrinting({ ...r });
+      return;
+    }
+    const text = asText(r);
+    try {
+      if (native) await invoke("export_text", { text, name: r.file });
+      else {
+        const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = r.file + ".txt";
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      message("Saved " + r.title + " as a text file.");
+    } catch (error) {
+      if (String(error) !== "Cancelled") message(String(error));
+    }
+  }
+  useEffect(() => {
+    if (!printing) return;
+    // Print once the report is on the page; the system window offers "Print to File" for a PDF.
+    const t = window.setTimeout(() => {
+      if (native) invoke("print_page").catch((e) => message(String(e)));
+      else window.print();
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [printing]);
   const [dropForm, setDropForm] = useState<{ drop?: CvDrop; from?: CvDrop } | null>(null);
   async function saveDrop(drop: CvDrop, uploads: DropUpload[]) {
     if (native) return run({ kind: "Drop", drop, uploads });
@@ -559,6 +594,7 @@ export default function App() {
     setProView,
     countries: plan.countries ?? defaultCountries,
     setCountries,
+    exportRecord: (id, format) => void exportRecord(id, format),
     setDropStatus,
     trashDrop,
     purge: (id, label) => confirmPurge({ id, label }),
@@ -868,6 +904,36 @@ export default function App() {
           />
         )}
       </div>
+      {printing && (
+        <article className="printout" aria-hidden="true">
+          <h1>{printing.title}</h1>
+          <p className="printsub">{printing.subtitle}</p>
+          {printing.sections.map((sec) => (
+            <section key={sec.heading}>
+              <h2>{sec.heading}</h2>
+              {sec.rows && (
+                <dl>
+                  {sec.rows.map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {sec.list && (
+                <ul>
+                  {sec.list.map((item, n) => (
+                    <li key={n}>{item}</li>
+                  ))}
+                </ul>
+              )}
+              {sec.text && <p className="printtext">{sec.text}</p>}
+            </section>
+          ))}
+          <p className="printfoot">Exported from ApplyTrack on {new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</p>
+        </article>
+      )}
     </AppContext.Provider>
   );
 }

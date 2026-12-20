@@ -1,6 +1,7 @@
 /* CV drops: a CV left with a company that has no matching opening right now.
    Each drop keeps the CV that was sent, so you can see what you dropped last
    time and drop an updated CV again. */
+import { KeywordSearch, matchKeywords, noKeywords, useRemembered, type Keywords } from "../ui/filters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Eye, FileUp, Globe, Plus, RefreshCw, Search } from "lucide-react";
 import Attach, {
@@ -126,23 +127,17 @@ export default function DropsPage() {
   const app = useApp();
   const { drops, busy, now } = app;
   const active = drops.filter((d) => !d.deleted);
-  const [query, search] = useState("");
-  const [group, setGroup] = useState("");
-  const needle = query.trim().toLowerCase();
+  const [filters, setFilter] = useRemembered("drops", { kw: noKeywords as Keywords, group: "" });
+  const { kw, group } = filters;
+  const setGroup = (v: string) => setFilter("group", v);
+  const search = (text: string) => setFilter("kw", { ...kw, terms: [], text });
   const all = useMemo(() => threads(active), [active]);
   const searched = all.filter((t) =>
-    [t.latest, ...t.earlier].some((d) =>
-      [
-        dropTag(d),
-        d.company,
-        d.interest,
-        d.contact,
-        d.notes,
-        describe(d.cv, app.docs),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
+    matchKeywords(
+      kw,
+      [t.latest, ...t.earlier]
+        .flatMap((d) => [dropTag(d), d.company, d.status, d.interest, d.contact, d.notes, describe(d.cv, app.docs)])
+        .join(" "),
     ),
   );
   const match = (t: DropThread, g: string) =>
@@ -156,16 +151,12 @@ export default function DropsPage() {
     <>
       <div className="toolbar">
         <ProTabs />
-        <div className="searchbox">
-          <Search />
-          <input
-            id="page-search"
-            aria-label="Search CV drops"
-            placeholder="Search company, role, contact or CV file"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </div>
+        <KeywordSearch
+          label="Search CV drops"
+          placeholder="Search company, role, contact or CV file · Enter adds another keyword"
+          value={kw}
+          onChange={(k) => setFilter("kw", k)}
+        />
         <button
           id="add-record"
           className="primary"
@@ -281,6 +272,8 @@ function DropCard({ thread }: { thread: DropThread }) {
                   }),
                 ),
             },
+            { label: "Export as text (.txt)", onClick: () => app.exportRecord(d.id, "text") },
+            { label: "Export as PDF", onClick: () => app.exportRecord(d.id, "pdf") },
             {
               label: "Move to trash",
               danger: true,

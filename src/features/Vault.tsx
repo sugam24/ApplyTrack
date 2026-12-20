@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { KeywordSearch, matchKeywords, noKeywords, useRemembered, type Keywords } from "../ui/filters";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Eye,
@@ -227,8 +228,9 @@ export default function Vault(props: Props) {
   const { docs, targets, busy, run, folder, view } = props;
   const trackOf = props.trackOf ?? (() => "" as const);
   const track = props.track ?? "all";
-  const [query, search] = useState("");
-  const [type, only] = useState("");
+  const [filters, setFilter] = useRemembered("documents", { kw: noKeywords as Keywords, type: "" });
+  const { kw, type } = filters;
+  const only = (v: string) => setFilter("type", v);
   const [adding, setAdding] = useState(false);
   const [linking, editLinks] = useState<Doc>();
   const [removing, confirmRemove] = useState("");
@@ -240,10 +242,7 @@ export default function Vault(props: Props) {
   const selected = docs.filter(
     (d) =>
       (!type || d.category === type) &&
-      [d.category, d.filename, ...d.links.map((id) => targets.get(id))]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+      matchKeywords(kw, [d.category, d.filename, ...d.links.map((id) => targets.get(id))].join(" ")),
   );
   const order = track === "all" ? ["professional", "academic", "none"] : [track, "none"];
   const sections = order
@@ -252,17 +251,12 @@ export default function Vault(props: Props) {
   return (
     <div className="vault">
       <div className="toolbar">
-        <div className="searchbox">
-          <Search />
-          <input
-            id="page-search"
-            type="search"
-            placeholder="Search by file name or where it was used"
-            aria-label="Search documents"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </div>
+        <KeywordSearch
+          label="Search documents"
+          placeholder="Search by file name or where it was used · Enter adds another keyword"
+          value={kw}
+          onChange={(k) => setFilter("kw", k)}
+        />
         <Select
           compact
           label="Filter by type"

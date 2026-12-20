@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { KeywordSearch, matchKeywords, noKeywords, since, useRemembered, type Keywords } from "../ui/filters";
 import {
   Archive,
   CalendarPlus,
+  Download,
   FileText,
   GraduationCap,
   Link2,
@@ -170,29 +172,40 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
   const app = useApp();
   const { academics, busy, now } = app;
   const byId = useIndex();
-  const [sub, setSub] = useState<Sub>((preset.sub as Sub) || "PhD");
-  const [query, search] = useState(preset.query ?? "");
-  const [group, setGroup] = useState(preset.group ?? "");
-  const [country, setCountry] = useState(preset.country ?? "");
-  const [degree, setDegree] = useState("");
+  const [filters, setFilter, setFilters] = useRemembered(
+    "academics",
+    { sub: "PhD" as Sub, kw: noKeywords as Keywords, group: "", country: "", degree: "" },
+    {
+      sub: preset.sub as Sub | undefined,
+      kw: preset.query ? { ...noKeywords, text: preset.query } : undefined,
+      group: preset.group,
+      country: preset.country,
+    },
+  );
+  const { sub, kw, group, country, degree } = filters;
+  const setGroup = (v: string) => setFilter("group", v);
+  const setCountry = (v: string) => setFilter("country", v);
+  const setDegree = (v: string) => setFilter("degree", v);
+  const search = (text: string) => setFilter("kw", { ...kw, terms: [], text });
   const live = academics.filter((a) => !a.archived);
   const ofKind = live.filter((a) => a.kind === sub);
   const countryList = [...new Set(ofKind.map((a) => countryOf(a, byId)).filter(Boolean))].sort();
-  const needle = query.trim().toLowerCase();
   const base = ofKind.filter(
     (a) =>
       (!country || countryOf(a, byId) === country) &&
       (!degree || degreeOf(a) === degree) &&
-      [
-        academicTag(a),
-        a.name,
-        ...a.links.map((id) => byId.get(id)?.name),
-        ...Object.values(a.body.fields),
-        ...(a.body.resources ?? []).map((r) => r.title),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
+      matchKeywords(
+        kw,
+        [
+          academicTag(a),
+          a.name,
+          a.status,
+          countryOf(a, byId),
+          ...a.links.map((id) => byId.get(id)?.name),
+          ...Object.values(a.body.fields),
+          ...(a.body.resources ?? []).map((r) => r.title),
+        ].join(" "),
+      ),
   );
   const count = (g: string) =>
     base.filter((a) => (g === "quiet" ? academicQuiet(a, now) : !g || groupOf(a.kind, a.status) === g)).length;
@@ -200,9 +213,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
     .filter((a) => (group === "quiet" ? academicQuiet(a, now) : !group || groupOf(a.kind, a.status) === group))
     .sort((a, b) => (b.serial ?? 0) - (a.serial ?? 0));
   function tab(k: Sub) {
-    setSub(k);
-    setGroup("");
-    setDegree("");
+    setFilters((f) => ({ ...f, sub: k, group: "", degree: "" }));
   }
   const add = () => app.newAcademic(sub);
   return (
@@ -218,17 +229,12 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
             count: live.filter((a) => a.kind === k).length,
           }))}
         />
-        <div className="searchbox">
-          <Search />
-          <input
-            id="page-search"
-            aria-label="Search academic records"
-            placeholder="Search names, universities, tags or notes"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <kbd>Ctrl K</kbd>
-        </div>
+        <KeywordSearch
+          label="Search academic records"
+          placeholder="Search names, universities, tags or notes · Enter adds another keyword"
+          value={kw}
+          onChange={(k) => setFilter("kw", k)}
+        />
         <button id="add-record" className="primary" disabled={busy} onClick={add}>
           <Plus /> Add {singular[sub]}
         </button>
@@ -321,10 +327,19 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
                       {quiet > 0 && <small className="warn">No reply for {quiet} days</small>}
                     </td>
                     <td className="nowrap">
-                      {a.kind === "Professor" ? (last ? niceDate(last) : "—") : deadline ? <Due date={deadline} /> : "—"}
+                      {a.kind === "Professor" ? (last ? <>{niceDate(last)}<small className="since">{since(last, now)}</small></> : "—") : deadline ? <Due date={deadline} /> : "—"}
                     </td>
                     <td className="nowrap">
-                      {a.kind === "Professor" ? f.Funding || "Unknown" : sentOn(a) ? niceDate(sentOn(a)) : "Not yet"}
+                      {a.kind === "Professor" ? (
+                        f.Funding || "Unknown"
+                      ) : sentOn(a) ? (
+                        <>
+                          {niceDate(sentOn(a))}
+                          <small className="since">{since(sentOn(a), now)}</small>
+                        </>
+                      ) : (
+                        "Not yet"
+                      )}
                     </td>
                     <td className="actions" onClick={(e) => e.stopPropagation()}>
                       <Menu
@@ -577,6 +592,15 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
             >
               <CalendarPlus /> Schedule
             </button>
+            <Menu
+              label="Export"
+              text="Export"
+              icon={<Download />}
+              items={[
+                { label: "Text file (.txt)", onClick: () => app.exportRecord(a.id, "text") },
+                { label: "PDF (opens the print window)", onClick: () => app.exportRecord(a.id, "pdf") },
+              ]}
+            />
           </>
         )}
         <button

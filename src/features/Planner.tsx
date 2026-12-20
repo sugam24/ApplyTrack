@@ -700,7 +700,8 @@ export default function Planner({
     () =>
       initialDate ? "Day" : initialFilter ? "Agenda" : (localStorage.getItem("calendarView") as View) || "Month",
   );
-  const [filter, setFilter] = useState(initialFilter);
+  const [filter, setFilter] = useState(() => initialFilter || localStorage.getItem("calendarFilter") || "");
+  useEffect(() => localStorage.setItem("calendarFilter", filter), [filter]);
   const [creating, create] = useState<Task | null>(null);
   const [focused, focus] = useState("");
   const [jump, setJump] = useState(false);

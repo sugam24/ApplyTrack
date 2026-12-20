@@ -1,4 +1,5 @@
 /* Smaller pages: Organizations, Trash & archive, Import & export, Settings. */
+import { useRemembered } from "../ui/filters";
 import { TrashDrops } from "./Drops";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -13,7 +14,9 @@ import { TrashJobs, companySites } from "./Jobs";
 export function Organizations() {
   const app = useApp();
   const { pair, busy } = app;
-  const [query, search] = useState("");
+  const [saved, setFilter] = useRemembered("organizations", { query: "" });
+  const query = saved.query;
+  const search = (v: string) => setFilter("query", v);
   const [renaming, rename] = useState<Job[]>();
   const [problem, report] = useState("");
   const live = app.jobs.filter((j) => !j.deleted);

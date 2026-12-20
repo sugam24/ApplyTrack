@@ -414,3 +414,26 @@ it("keeps my own country list and uses it for jobs", async () => {
   const row = screen.getByText("Engineer").closest("tr")!;
   expect(within(row).getByText("Canada")).toBeTruthy();
 });
+
+it("searches by several keywords and remembers filters next time", async () => {
+  const first = render(<App />);
+  jobs();
+  await addJob("Example", "Backend Engineer");
+  await closed("Add job");
+  await addJob("Sample", "Data Analyst");
+  await closed("Add job");
+  const box = screen.getByLabelText("Search jobs");
+  fireEvent.change(box, { target: { value: "backend" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  fireEvent.change(box, { target: { value: "analyst" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(screen.getByRole("button", { name: "Remove keyword backend" })).toBeTruthy();
+  expect(screen.queryByText("Backend Engineer")).toBeNull();
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Keywords must match" })).getByRole("radio", { name: "Match any" }));
+  expect(screen.getByText("Backend Engineer")).toBeTruthy();
+  expect(screen.getByText("Data Analyst")).toBeTruthy();
+  first.unmount();
+  render(<App />);
+  jobs();
+  expect(screen.getByRole("button", { name: "Remove keyword analyst" })).toBeTruthy();
+});

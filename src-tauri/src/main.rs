@@ -79,6 +79,8 @@ fn main() {
             storage::document_file,
             desktop::background_mode,
             desktop::export_calendar,
+            desktop::export_text,
+            desktop::print_page,
             desktop::open_link
         ])
         .build(tauri::generate_context!())

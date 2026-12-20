@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BriefcaseBusiness,
   CalendarPlus,
+  Download,
   FileUp,
   Globe,
   Inbox,
@@ -58,6 +59,7 @@ import {
 } from "../ui/controls";
 import { blank } from "./Planner";
 import { ProTabs } from "./Drops";
+import { KeywordSearch, matchKeywords, noKeywords, since, useRemembered, type Keywords } from "../ui/filters";
 
 type Sort = { key: string; up: boolean };
 const sorters: Record<string, (a: Job, b: Job) => number> = {
@@ -82,9 +84,19 @@ export default function JobsPage({ preset }: { preset: Preset }) {
   const app = useApp();
   const { jobs, busy, now } = app;
   const active = jobs.filter((j) => !j.deleted);
-  const [query, search] = useState(preset.query ?? "");
-  const [group, setGroup] = useState(preset.group ?? "");
-  const [country, setCountry] = useState(preset.country ?? "");
+  const [filters, setFilter] = useRemembered(
+    "jobs",
+    { kw: noKeywords as Keywords, group: "", country: "" },
+    {
+      kw: preset.query ? { ...noKeywords, text: preset.query } : undefined,
+      group: preset.group,
+      country: preset.country,
+    },
+  );
+  const { kw, group, country } = filters;
+  const setGroup = (v: string) => setFilter("group", v);
+  const setCountry = (v: string) => setFilter("country", v);
+  const search = (text: string) => setFilter("kw", { ...kw, terms: [], text });
   const usedCountries = [...new Set(active.map((j) => j.details.country).filter(Boolean))].sort();
   const [sort, setSort] = useState<Sort>(() => {
     try {
@@ -98,15 +110,12 @@ export default function JobsPage({ preset }: { preset: Preset }) {
   useEffect(() => {
     pick([]);
     show(100);
-  }, [query, group, country]);
+  }, [kw, group, country]);
   const sites = companySites(active);
-  const needle = query.trim().toLowerCase();
-  const searched = active.filter((j) =>
-    (!country || j.details.country === country) &&
-    [jobTag(j), j.company, j.title, ...Object.values(j.details)]
-      .join(" ")
-      .toLowerCase()
-      .includes(needle),
+  const searched = active.filter(
+    (j) =>
+      (!country || j.details.country === country) &&
+      matchKeywords(kw, [jobTag(j), j.company, j.title, j.status, ...Object.values(j.details)].join(" ")),
   );
   const count = (g: string) =>
     searched.filter((j) =>
@@ -139,17 +148,12 @@ export default function JobsPage({ preset }: { preset: Preset }) {
     <>
       <div className="toolbar">
         <ProTabs />
-        <div className="searchbox">
-          <Search />
-          <input
-            id="page-search"
-            aria-label="Search jobs"
-            placeholder="Search company, role, tag or notes"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <kbd>Ctrl K</kbd>
-        </div>
+        <KeywordSearch
+          label="Search jobs"
+          placeholder="Search company, role, tag or notes · Enter adds another keyword"
+          value={kw}
+          onChange={(k) => setFilter("kw", k)}
+        />
         <button id="add-record" className="primary" disabled={busy} onClick={() => app.editJob()}>
           <Plus /> Add job
         </button>
@@ -297,7 +301,10 @@ export default function JobsPage({ preset }: { preset: Preset }) {
                       />
                       {quiet > 0 && <small className="warn">No change for {quiet} days</small>}
                     </td>
-                    <td className="nowrap">{j.date ? niceDate(j.date) : "—"}</td>
+                    <td className="nowrap">
+                      {j.date ? niceDate(j.date) : "—"}
+                      {j.date && <small className="since">{since(j.date, now)}</small>}
+                    </td>
                     <td className="nowrap muted updated">{lastUpdate(j) ? niceDate(lastUpdate(j)) : "—"}</td>
                     <td className="actions" onClick={(e) => e.stopPropagation()}>
                       <Menu
@@ -345,6 +352,7 @@ export default function JobsPage({ preset }: { preset: Preset }) {
               onClick={() => {
                 search("");
                 setGroup("");
+                setCountry("");
               }}
             >
               Clear filters
@@ -433,6 +441,15 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
             >
               <CalendarPlus /> Schedule
             </button>
+            <Menu
+              label="Export"
+              text="Export"
+              icon={<Download />}
+              items={[
+                { label: "Text file (.txt)", onClick: () => app.exportRecord(job.id, "text") },
+                { label: "PDF (opens the print window)", onClick: () => app.exportRecord(job.id, "pdf") },
+              ]}
+            />
           </>
         )}
         <button

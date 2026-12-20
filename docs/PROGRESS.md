@@ -154,6 +154,13 @@ Native checks: 39 standard Rust tests (including conversion of an encrypted hidd
 
 Not verified: the user's own profile conversion (it happens on their first 1.1.0 launch), zenity save and restore dialogs, Show in folder in Files, drag and drop from Files onto the window, `scripts/check-upgrade.sh` (needs the older packages). The test profile launcher keeps the hidden encrypted profile and will get schema 8 (one table, with a before-v8 snapshot) on its next launch.
 
+## 1.5.0: age badges, remembered filters, several keywords, export one record
+
+- The user picked three ideas: a "days since applied" badge, remembering each page's filters (with search by several keywords), and exporting one record as text or PDF.
+- Applied and Sent dates show how long ago they were ("12 d ago"). Applications, CV drops, Documents, Organizations and the Calendar remember their filters in local storage. Search boxes keep keywords as chips (Enter or comma) with "Match all" or "Match any".
+- Job, program, professor, scholarship and CV drop details can be saved as a .txt file (Rust save dialog) or printed through the system print window (Tauri `print`), where "Print to File" makes a PDF. No storage change.
+- Native checks: cargo test (44 passed); the print path rendered to PDF by WebKitGTK's own print operation, and pages checked at 1846×1006. Browser checks: vitest 46/46, `npm run build`.
+
 ## 1.4.0: CV drops inside Applications, countries
 
 - The user asked for CV drops to live in Applications next to Add job rather than in the sidebar, for a Country menu on applications, and for a Settings button to add countries.

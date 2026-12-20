@@ -195,6 +195,46 @@ pub async fn export_calendar(ics: String, name: String) -> std::result::Result<(
     .map_err(|e| e.to_string())
 }
 
+/// Saves one record as a plain text file the person names.
+#[tauri::command]
+pub async fn export_text(text: String, name: String) -> std::result::Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<()> {
+        if text.is_empty()
+            || text.len() > 2_000_000
+            || name.is_empty()
+            || name.len() > 120
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+        {
+            return Err("Invalid export".into());
+        }
+        let path = PathBuf::from(dialog(&[
+            "--file-selection",
+            "--save",
+            "--confirm-overwrite",
+            "--title=Save record as text",
+            &format!("--filename={name}.txt"),
+        ])?);
+        if path.extension() != Some(std::ffi::OsStr::new("txt")) {
+            return Err("Use a file name ending in .txt".into());
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
+        file.write_all(text.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(&path)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// Opens the system print window for the page, where "Print to File" saves a PDF.
+#[tauri::command]
+pub fn print_page(window: tauri::WebviewWindow) -> std::result::Result<(), String> {
+    window.print().map_err(|e| e.to_string())
+}
+
 /// Only plain web addresses open, never files or other schemes.
 fn web_link(url: &str) -> Option<tauri::Url> {
     let parsed = tauri::Url::parse(url.trim()).ok()?;

@@ -79,6 +79,8 @@ export type Ctx = {
   setProView: (v: "jobs" | "drops") => void;
   /** The person's own country list, used by every country picker. */
   countries: string[];
+  /** Saves one record as a text file, or opens the print window to save it as a PDF. */
+  exportRecord: (id: string, format: "text" | "pdf") => void;
   setCountries: (list: string[]) => Promise<boolean>;
   /** Asks, then deletes a trashed job or archived record for good, with a few seconds to undo. */
   purge: (id: string, label: string) => void;

@@ -3163,3 +3163,122 @@ button.link.cvlink svg {
   flex: 1;
   max-width: 340px;
 }
+
+/* ---------- keyword search and age badges ---------- */
+.searchbox.keywords {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-block: 3px;
+}
+.searchbox.keywords input {
+  flex: 1;
+  min-width: 160px;
+}
+.searchbox .keyword {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 10px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.searchbox .keyword button,
+.searchbox button.clear {
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  background: none;
+  min-height: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.searchbox .keyword svg,
+.searchbox button.clear svg {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+.searchbox button.clear {
+  color: var(--faint);
+}
+td small.since {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+/* ---------- one record, printed or saved as PDF ---------- */
+.printout {
+  display: none;
+}
+@media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+  .shell,
+  dialog {
+    display: none !important;
+  }
+  .printout {
+    display: block;
+    color: #111;
+    font: 11pt/1.45 system-ui, sans-serif;
+    max-width: 17cm;
+    margin: 0 auto;
+  }
+  .printout h1 {
+    font-size: 18pt;
+    margin: 0;
+  }
+  .printsub {
+    font-size: 12pt;
+    color: #444;
+    margin: 2px 0 14px;
+  }
+  .printout section {
+    break-inside: avoid-page;
+    margin-top: 14px;
+  }
+  .printout h2 {
+    font-size: 12pt;
+    margin: 0 0 6px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #bbb;
+  }
+  .printout dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 3px 16px;
+    margin: 0;
+  }
+  .printout dl > div {
+    display: contents;
+  }
+  .printout dt {
+    color: #555;
+  }
+  .printout dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .printout ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+  .printtext {
+    white-space: pre-wrap;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .printfoot {
+    margin-top: 20px;
+    color: #777;
+    font-size: 9pt;
+  }
+}
