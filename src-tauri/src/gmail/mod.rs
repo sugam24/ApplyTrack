@@ -242,10 +242,14 @@ fn work(app: &tauri::AppHandle, action: &str) -> Result<Summary> {
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|_| oauth::OFFLINE)?;
-    if action == "Connect" {
-        if current.is_some() {
-            return Err("Disconnect the current account first.");
-        }
+    if action == "Connect" || action == "Reconnect" {
+        // Reconnect renews an expired or revoked grant for the same account and keeps
+        // the checkpoint, pending queue and imports. Connect starts a new session.
+        let existing = match (action, current) {
+            ("Connect", Some(_)) => return Err("Disconnect the current account first."),
+            ("Reconnect", None) => return Err("Connect a Gmail test account first."),
+            (_, current) => current,
+        };
         let (credentials, access, expected) = oauth::connect(&client, &control)?;
         let api = Google {
             client: &client,
@@ -253,21 +257,42 @@ fn work(app: &tauri::AppHandle, action: &str) -> Result<Summary> {
             control: &control,
         };
         let verified = sync::profile(&api);
-        if !verified
-            .as_ref()
-            .is_ok_and(|(email, _)| email.eq_ignore_ascii_case(&expected))
-        {
+        if !verified.as_ref().is_ok_and(|(email, _)| {
+            email.eq_ignore_ascii_case(&expected)
+                && existing
+                    .as_ref()
+                    .is_none_or(|s| email.eq_ignore_ascii_case(&s.email))
+        }) {
             let _ = credentials.revoke(&client);
-            return Err("Could not verify the selected test account. Check Google permissions before retrying.");
+            return Err(if existing.is_some() {
+                "Sign in with the same test account that is already connected."
+            } else {
+                "Could not verify the selected test account. Check Google permissions before retrying."
+            });
         }
-        let account = Session::new(expected);
-        control.check()?;
-        credentials.save(&account.key)?;
-        let saved = with_db(&store, |db| account.save(db));
-        if saved.is_err() {
-            account.forget();
+        if let Err(cancelled) = control.check() {
+            // Do not leave an unused grant at Google after the user cancelled.
+            let _ = credentials.revoke(&client);
+            return Err(cancelled);
         }
-        saved?;
+        if let Some(session) = existing {
+            let still = with_db(&store, |db| {
+                Ok(self::session(db)?.is_some_and(|s| s.key == session.key))
+            })?;
+            if !still {
+                let _ = credentials.revoke(&client);
+                return Err(CHANGED);
+            }
+            credentials.save(&session.key)?;
+        } else {
+            let account = Session::new(expected);
+            credentials.save(&account.key)?;
+            let saved = with_db(&store, |db| account.save(db));
+            if saved.is_err() {
+                account.forget();
+            }
+            saved?;
+        }
     } else {
         let mut s = current.ok_or("Connect a Gmail test account first.")?;
         match action {

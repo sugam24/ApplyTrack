@@ -100,3 +100,26 @@ A user-approved metadata-only diagnostic against the dedicated test profile succ
 The user confirmed a successful live first sync with a timestamp and zero counters after the empty-page fix. For the nonempty case the Rust workflow test uses a synthetic provider and a disposable SQLCipher database. No live mail or login keyring is involved. The TechNova scenario exercises one pending confirmation, a bank message and an OTP in the same thread. It verifies sender inspection, refusal of unapproved batch reads, a protected label added after discovery, exactly one approved plain-text request, company and reference matching, approval, encrypted reopen, offline retry, five replays and undo without reimport.
 
 Native checks passed with 30 standard Rust tests. Frontend simulation passed with 26 tests including the approval and undo interaction using a mocked bridge. Live nonempty Gmail responses and Google-side revocation remain unverified. No test messages were sent and the user's connection was left intact.
+
+## 1.0.0 release preparation (Claude, 2026-12-20)
+
+Took over from 0210baf. Audited against the blueprint. Fixed the gaps below and rebuilt the stable package. Nothing pushed, tagged or published. The connected test profile and its keyring entry were not opened or modified. No live Google requests were made.
+
+Fixes:
+- Classification. Courtesy openings ("thank you for applying") no longer turn rejections and interview invitations into Uncertain. Broader unambiguous rejection, interview and assessment phrases. A bare "funding" no longer marks confirmations as Funding.
+- Matching. Academic application references need at least five alphanumeric characters to count as a strong match. A year such as "2026" no longer links mail.
+- Transitions. A scholarship confirmation no longer moves Shortlisted back to Submitted. Scholarship rejection is accepted from Shortlisted.
+- OAuth. New **Reconnect test account** renews an expired or revoked grant for the same address and keeps the checkpoint, queue and imports. A different account is refused and its grant revoked. A grant is revoked if the user cancels after consent. Token 429 reports rate limiting instead of expiry. Revoking an already invalid token counts as success. Token responses are parsed by a pure function tested against synthetic replies.
+- Backups. Daily snapshot retention: 30 daily, 12 weekly, 12 monthly. Only `daily-YYYY-MM-DD.db` files are pruned.
+- Overview and Gmail status show the pending email review count.
+- `scripts/check-upgrade.sh` accepts `same-schema` for the rc.1 to 1.0.0 rehearsal.
+
+Simulated and native checks (this machine, Ubuntu 26.04.1 GNOME Wayland):
+- Frontend simulation: 28 jsdom tests passed, including reconnect, pending count and a 10,000-record analytics cohort. npm run build passed.
+- Native: 35 standard Rust tests passed (synthetic corpus classification, short references, transitions, synthetic token endpoint replies, snapshot retention over 500 days). Cargo check clean. Isolated keyring and loopback sign-in passed. Integration receiver check passed.
+- Package: ApplyTrack_1.0.0_amd64.deb (Debian version 1.0.0, not converted). Package inspection and smoke launch, scratch dpkg install with GTK launcher and purge, and apt simulation passed. dpkg orders 1.0.0~rc.1 before 1.0.0.
+- Upgrades: 0.6.0 to 1.0.0 (schema 5 to 7, pre-upgrade snapshot recovery) and rc.1 to 1.0.0 (same schema, no migration snapshot, portable restore into a fresh profile) passed in disposable profiles.
+
+Not verified here (needs the user, see docs/RELEASE.md): live sync of nonempty test mail through review, approval and undo; Reconnect against Google after real expiry; Google-side revocation; hands-on keyboard and screen reader pass; native dialogs, drag and drop and notification display on the host desktop.
+
+Next step for another agent: run the remaining live acceptance with the user, then commit any fixes. Tagging v1.0.0 needs the user's explicit request.

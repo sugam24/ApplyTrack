@@ -31,6 +31,7 @@ type Action =
   | "Status"
   | "Sync"
   | "Connect"
+  | "Reconnect"
   | "Disconnect"
   | "Revoke"
   | "Manual"
@@ -90,9 +91,12 @@ export function useGmail(active: boolean) {
         ? "Gmail disconnected"
         : pending === "Sync"
           ? "Syncing Gmail"
-          : state.last
-            ? "Gmail last synced " + new Date(state.last).toLocaleString()
-            : "Gmail connected · no sync yet";
+          : (state.last
+              ? "Gmail last synced " + new Date(state.last).toLocaleString()
+              : "Gmail connected · no sync yet") +
+            ` · ${state.allowed + state.review} pending email ${
+              state.allowed + state.review === 1 ? "review" : "reviews"
+            }`;
   return {
     state,
     run,
@@ -172,11 +176,11 @@ export default function Gmail({
         {pending && (
           <div className="inline">
             <p role="status">
-              {pending === "Connect"
+              {pending === "Connect" || pending === "Reconnect"
                 ? "Complete sign-in in the system browser."
                 : "Working…"}
             </p>
-            {(["Connect", "Sync"].includes(pending) || pending.includes(":")) &&
+            {(["Connect", "Reconnect", "Sync"].includes(pending) || pending.includes(":")) &&
               !batch && <button onClick={mail.cancel}>Cancel</button>}
           </div>
         )}
@@ -308,6 +312,15 @@ export default function Gmail({
                 Show more messages
               </button>
             )}
+            <h2>Renew sign-in</h2>
+            <p>
+              Google test projects expire sign-in after about seven days. If
+              sync reports that authorization expired, reconnect with the same
+              test account. Pending items, the checkpoint and imports stay.
+            </p>
+            <button disabled={!!pending} onClick={() => run("Reconnect")}>
+              Reconnect test account
+            </button>
             <h2>Remove connection</h2>
             <p>
               Imported events and deduplication fingerprints remain in the

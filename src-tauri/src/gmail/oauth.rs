@@ -19,6 +19,9 @@ const KEY_ERROR: &str = "Unlock Secret Service or reconnect your Gmail test acco
 const AUTH_ERROR: &str = "Google authorization expired or was denied. Reconnect the test account.";
 pub const OFFLINE: &str =
     "Google is unavailable. Check your connection and retry. The last checkpoint is unchanged.";
+const BUSY: &str = "Google is limiting requests. Wait a few minutes and retry. The last checkpoint is unchanged.";
+const UNCONFIRMED: &str =
+    "Google did not confirm revocation. Retry or remove access in your Google account.";
 
 #[derive(Deserialize, Serialize)]
 struct Desktop {
@@ -65,12 +68,8 @@ impl Credentials {
             .form(&[("token", &self.refresh)])
             .send()
             .map_err(|_| OFFLINE)?;
-        if !r.status().is_success() {
-            return Err(
-                "Google did not confirm revocation. Retry or remove access in your Google account.",
-            );
-        }
-        Ok(())
+        let status = r.status().as_u16();
+        revoked(status, &r.text().unwrap_or_default())
     }
     pub fn access(&mut self, client: &Client, key: &str) -> Result<String> {
         let token = exchange(
@@ -97,18 +96,37 @@ fn exchange<'a>(
     form.push(("client_id", &app.client_id));
     form.push(("client_secret", &app.client_secret));
     let r = client.post(TOKEN).form(&form).send().map_err(|_| OFFLINE)?;
-    if !r.status().is_success() {
-        return Err(if r.status().is_server_error() {
-            OFFLINE
-        } else {
-            AUTH_ERROR
-        });
+    let status = r.status().as_u16();
+    token(status, &r.text().map_err(|_| OFFLINE)?)
+}
+// Pure response handling so synthetic provider replies can be tested without network access.
+fn token(status: u16, body: &str) -> Result<Token> {
+    match status {
+        200 => (),
+        429 => return Err(BUSY),
+        500..=599 => return Err(OFFLINE),
+        // invalid_grant covers expiry, revocation and password changes. Never echo the body.
+        _ => return Err(AUTH_ERROR),
     }
-    let token: Token = r.json().map_err(|_| AUTH_ERROR)?;
+    let token: Token = serde_json::from_str(body).map_err(|_| AUTH_ERROR)?;
     if token.scope.as_deref().is_some_and(|s| s.trim() != SCOPE) || token.access_token.is_empty() {
         return Err(AUTH_ERROR);
     }
     Ok(token)
+}
+// An already invalid token (expired or revoked elsewhere) has no remaining access to remove.
+fn revoked(status: u16, body: &str) -> Result<()> {
+    let invalid = || {
+        serde_json::from_str::<serde_json::Value>(body)
+            .is_ok_and(|v| v["error"] == "invalid_token")
+    };
+    match status {
+        200 => Ok(()),
+        400 if invalid() => Ok(()),
+        429 => Err(BUSY),
+        500..=599 => Err(OFFLINE),
+        _ => Err(UNCONFIRMED),
+    }
 }
 
 fn nonce() -> String {
@@ -273,6 +291,34 @@ pub fn connect(client: &Client, control: &Control) -> Result<(Credentials, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_token_endpoint_replies() {
+        let ok = format!(r#"{{"access_token":"synthetic-access","expires_in":3599,"scope":"{SCOPE}","token_type":"Bearer"}}"#);
+        let t = token(200, &ok).unwrap();
+        assert_eq!(t.access_token, "synthetic-access");
+        assert!(t.refresh_token.is_none());
+        let rotated = format!(r#"{{"access_token":"a","refresh_token":"synthetic-rotated","scope":"{SCOPE}"}}"#);
+        assert_eq!(token(200, &rotated).unwrap().refresh_token.as_deref(), Some("synthetic-rotated"));
+        let expired = r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#;
+        for (status, body, expected) in [
+            (400, expired, AUTH_ERROR),
+            (401, r#"{"error":"invalid_client"}"#, AUTH_ERROR),
+            (429, "", BUSY),
+            (503, "", OFFLINE),
+            (200, "not json", AUTH_ERROR),
+            (200, r#"{"access_token":"","scope":"x"}"#, AUTH_ERROR),
+            (200, r#"{"access_token":"a","scope":"https://www.googleapis.com/auth/gmail.modify"}"#, AUTH_ERROR),
+        ] {
+            let error = token(status, body).err().unwrap();
+            assert_eq!(error, expected);
+            assert!(!error.contains("invalid_grant") && !error.contains("expired or revoked."));
+        }
+        assert!(revoked(200, "").is_ok());
+        assert!(revoked(400, r#"{"error":"invalid_token"}"#).is_ok());
+        assert_eq!(revoked(400, r#"{"error":"invalid_request"}"#), Err(UNCONFIRMED));
+        assert_eq!(revoked(503, ""), Err(OFFLINE));
+        assert_eq!(revoked(429, ""), Err(BUSY));
+    }
     #[test]
     fn authorization_and_callback() {
         let url = authorization(

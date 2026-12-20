@@ -43,6 +43,28 @@ it("requires the test account acknowledgement and leaves manual sync idle", asyn
     ["gmail", { action: "Connect" }],
   ]);
 });
+it("renews an expired sign-in in place without disconnecting", async () => {
+  call
+    .mockResolvedValueOnce(connected)
+    .mockRejectedValueOnce(
+      "Google authorization expired or was denied. Reconnect the test account.",
+    )
+    .mockResolvedValueOnce(connected)
+    .mockResolvedValueOnce({ ...connected, last: "2026-12-20T00:00:00Z" });
+  render(<Panel />);
+  fireEvent.click(await screen.findByText("Sync now"));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByText("Reconnect test account"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  fireEvent.click(screen.getByText("Sync now"));
+  await screen.findByText(/Gmail last synced .* · 3 pending email reviews/);
+  expect(call.mock.calls.map((c) => c[1])).toEqual([
+    { action: "Status" },
+    { action: "Sync" },
+    { action: "Reconnect" },
+    { action: "Sync" },
+  ]);
+});
 it("reports offline startup and permits retry without losing the session", async () => {
   call
     .mockResolvedValueOnce({ ...connected, schedule: "Startup" })

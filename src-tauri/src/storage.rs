@@ -565,9 +565,50 @@ impl Store {
         )?;
         if count > 0 && !path.try_exists()? {
             snapshot(&self.db, &path, &self.key)?;
+            prune(&self.dir);
         }
         Ok(())
     }
+}
+
+/// Daily snapshot retention: 30 daily, 12 weekly and 12 monthly copies.
+/// Only automatic `daily-YYYY-MM-DD.db` files are considered. Upgrade and
+/// pre-restore snapshots and portable exports are never removed here.
+fn prune(dir: &Path) -> usize {
+    use chrono::{Datelike, NaiveDate};
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut days: Vec<(NaiveDate, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let day = name.strip_prefix("daily-")?.strip_suffix(".db")?;
+            let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+            (date.to_string() == day && e.file_type().ok()?.is_file()).then(|| (date, e.path()))
+        })
+        .collect();
+    days.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut keep = std::collections::BTreeSet::new();
+    let (mut weeks, mut months) = (Vec::new(), Vec::new());
+    for (i, (date, _)) in days.iter().enumerate() {
+        let week = (date.iso_week().year(), date.iso_week().week());
+        let month = (date.year(), date.month());
+        if i < 30 {
+            keep.insert(*date);
+        }
+        if !weeks.contains(&week) && weeks.len() < 12 {
+            weeks.push(week);
+            keep.insert(*date);
+        }
+        if !months.contains(&month) && months.len() < 12 {
+            months.push(month);
+            keep.insert(*date);
+        }
+    }
+    days.into_iter()
+        .filter(|(date, path)| !keep.contains(date) && fs::remove_file(path).is_ok())
+        .count()
 }
 
 fn profile_key(profile: &str, exists: bool) -> Result<String> {
@@ -822,7 +863,43 @@ mod tests {
         let key = profile_key("desktop", true)?;
         let db = connect(&path, &key, true)?;
         verify(&db)?;
+        // 5 rehearses 0.6.0 to the current schema. 7 rehearses a same-schema
+        // upgrade such as 1.0.0-rc.1 to 1.0.0, which must not migrate or snapshot.
+        let from: i64 = std::env::var("APPLYTRACK_UPGRADE_FROM")
+            .unwrap_or_else(|_| "5".into())
+            .parse()?;
+        let pre_upgrade = |profile: &Path| -> Result<Vec<PathBuf>> {
+            Ok(fs::read_dir(profile)?
+                .flatten()
+                .filter(|f| f.file_name().to_string_lossy().starts_with("before-v7-"))
+                .map(|f| f.path())
+                .collect())
+        };
         match std::env::var("APPLYTRACK_UPGRADE_STEP")?.as_str() {
+            "seed" if from == 7 => {
+                assert_eq!(version(&db)?, 7);
+                assert!(pre_upgrade(&profile)?.is_empty());
+                drop(db);
+                let db = connect(&path, &key, false)?;
+                let tx = db.unchecked_transaction()?;
+                save(&tx, None, sample())?;
+                tx.commit()?;
+            }
+            "verify" if from == 7 => {
+                assert_eq!(version(&db)?, 7);
+                assert!(pre_upgrade(&profile)?.is_empty());
+                let count:i64=db.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
+                assert_eq!(count, 1);
+                let scratch = tempfile::tempdir()?;
+                let archive = scratch.path().join("portable.db");
+                drop(db);
+                snapshot(&connect(&path, &key, false)?, &archive, "synthetic recovery passphrase")?;
+                let fresh = tempfile::tempdir()?;
+                let mut recovered =
+                    Store::open(fresh.path().into(), |_| Ok("synthetic-recovery".into()))?;
+                recovered.restore(&connect(&archive, "synthetic recovery passphrase", true)?)?;
+                assert_eq!(recovered.jobs()?[0].details["jobId"], "TEST-42");
+            }
             "seed" => {
                 assert_eq!(version(&db)?, 5);
                 drop(db);
@@ -1194,6 +1271,42 @@ mod tests {
         );
         assert_eq!(restored[0].details["notes"], "Synthetic note 9999");
         assert_eq!(crate::gmail::review::imported(&target.db)?.len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn daily_snapshot_retention_keeps_30_daily_12_weekly_12_monthly() -> Result<()> {
+        use chrono::{Datelike, Duration, NaiveDate};
+        let dir = tempfile::tempdir()?;
+        let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        for back in 0..500 {
+            let day = today - Duration::days(back);
+            fs::write(dir.path().join(format!("daily-{day}.db")), b"synthetic")?;
+        }
+        for other in ["before-v7-x.db", "before-x.db", "jobs.db", "daily-notes.db", "daily-2026-02-30.db"] {
+            fs::write(dir.path().join(other), b"keep")?;
+        }
+        let removed = prune(dir.path());
+        let kept: Vec<NaiveDate> = fs::read_dir(dir.path())?
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().into_string().ok()?;
+                NaiveDate::parse_from_str(n.strip_prefix("daily-")?.strip_suffix(".db")?, "%Y-%m-%d").ok()
+            })
+            .collect();
+        assert_eq!(removed + kept.len(), 500);
+        assert!(kept.len() >= 30 && kept.len() <= 54);
+        for back in 0..30 {
+            assert!(kept.contains(&(today - Duration::days(back))));
+        }
+        for month in 0..12 {
+            let first = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() - chrono::Months::new(month);
+            assert!(kept.iter().any(|d| d.year() == first.year() && d.month() == first.month()));
+        }
+        assert!(kept.iter().all(|d| *d > today - Duration::days(400)));
+        for other in ["before-v7-x.db", "before-x.db", "jobs.db", "daily-notes.db", "daily-2026-02-30.db"] {
+            assert!(dir.path().join(other).exists());
+        }
+        assert_eq!(prune(dir.path()), 0);
         Ok(())
     }
     #[test]

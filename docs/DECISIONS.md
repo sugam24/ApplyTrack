@@ -37,3 +37,7 @@ Keep scheduled sync metadata-only. Persist partial full-scan progress on the fir
 Each review runs in a transaction with an account-scoped unique fingerprint. Only an explicitly opted-in selection can automatically apply strong matches for allowed contacts. Automated rejections additionally require an active dated job. Other events need review. A linked conversation ranks first, then application reference, employer plus job ID, professor address and cycle, then name or role. Ambiguity requires manual linking. Undo compares recorded values with current values before reversing them. An edit that restores the identical value cannot be distinguished from the original value.
 
 Preferences are limited to nonsecret presentation choices. Saved filters store the stage only. Group metrics by distinct active dated application IDs and count imported substantive events separately from automatic acknowledgements.
+
+## 1.0.0
+
+Courtesy phrases count as a confirmation only when no other event matches. Strong confirmation phrases combined with a rejection remain contradictory and need review. Academic references shorter than five alphanumeric characters are not identifiers. Reconnect keeps the device-local session and replaces only the keyring credential, after verifying the same account. Daily snapshots follow 30 daily, 12 weekly and 12 monthly retention. Upgrade and restore snapshots stay until the user removes them. The stable deb keeps the plain Debian version 1.0.0.

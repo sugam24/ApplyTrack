@@ -100,6 +100,17 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
                 "your application was unsuccessful",
                 "we regret to inform you that your application has been rejected",
                 "your application has been rejected",
+                "your application has not been successful",
+                "you have not been successful",
+                "decided not to move forward",
+                "decided not to proceed with your application",
+                "decided to move forward with other candidates",
+                "decided to pursue other candidates",
+                "you were not selected",
+                "you have not been selected",
+                "unable to offer you a place",
+                "unable to offer you admission",
+                "the position has been filled",
             ][..],
         ),
         (
@@ -114,7 +125,19 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
                 "offer of admission",
             ],
         ),
-        ("Funding", &["funding", "scholarship award", "stipend"]),
+        (
+            "Funding",
+            &[
+                "funding offer",
+                "offer of funding",
+                "funding decision",
+                "awarded funding",
+                "assistantship offer",
+                "scholarship award",
+                "awarded the scholarship",
+                "fellowship award",
+            ],
+        ),
         (
             "Interview",
             &[
@@ -122,6 +145,9 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
                 "invite you to interview",
                 "schedule an interview",
                 "schedule your interview",
+                "invite you for an interview",
+                "invitation to interview",
+                "would like to interview you",
             ],
         ),
         (
@@ -130,6 +156,8 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
                 "assessment invitation",
                 "complete the assessment",
                 "complete your assessment",
+                "online assessment",
+                "coding assessment",
             ],
         ),
         (
@@ -147,7 +175,9 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
                 "we have received your application",
                 "your application has been received",
                 "application confirmation",
-                "thank you for applying",
+                "we received your application",
+                "application has been submitted",
+                "application was submitted successfully",
             ],
         ),
     ] {
@@ -155,8 +185,16 @@ fn classify(text: &str, m: &Metadata) -> &'static str {
             hits.push(event)
         }
     }
+    // Courtesy openings also begin most rejections and invitations.
+    // They only indicate a confirmation when no other event is present.
+    let courtesy = has(&[
+        "thank you for applying",
+        "thanks for applying",
+        "thank you for your application",
+    ]);
     match hits.as_slice() {
         [event] => event,
+        [] if courtesy => "Confirmation",
         [] if m.subject.to_lowercase().starts_with("re:")
             && !has(&["automated", "automatic", "no reply", "autoreply"])
             && !m.from.to_lowercase().contains("noreply") =>
@@ -210,7 +248,9 @@ pub(super) fn suggest(db: &Connection, s: &Session, m: &Metadata, body: &str) ->
     }
     for a in academic::list(db)?.into_iter().filter(|a| !a.archived) {
         let field = |k: &str| a.body.fields.get(k).map(String::as_str).unwrap_or("");
-        if contains(field("Application reference")) {
+        let reference = field("Application reference");
+        // Short references such as a year are not distinctive enough to link mail.
+        if reference.chars().filter(|c| c.is_alphanumeric()).count() >= 5 && contains(reference) {
             matches.push((4, a.id, "Application reference"))
         } else if a.kind == "Professor"
             && field("Email addresses")
@@ -280,10 +320,12 @@ struct Undo {
 fn next_status(kind: &str, old: &str, event: &str) -> Option<String> {
     let next = match (kind, event, old) {
         ("Job", "Confirmation", "Saved" | "Preparing") => "Applied",
+        ("PhD", "Confirmation", "Shortlisted" | "Preparing") => "Submitted",
+        // Scholarship "Shortlisted" follows submission, so a confirmation must not regress it.
         (
-            "PhD" | "Scholarship",
+            "Scholarship",
             "Confirmation",
-            "Shortlisted" | "Preparing" | "Eligible" | "Discovered",
+            "Discovered" | "Checking eligibility" | "Eligible" | "Preparing",
         ) => "Submitted",
         (
             "Job",
@@ -292,10 +334,11 @@ fn next_status(kind: &str, old: &str, event: &str) -> Option<String> {
             | "Final interview",
         ) => "Rejected",
         (
-            "PhD" | "Scholarship",
+            "PhD",
             "Rejected",
             "Submitted" | "Under review" | "Interview" | "Waitlisted",
         ) => "Rejected",
+        ("Scholarship", "Rejected", "Submitted" | "Under review" | "Shortlisted") => "Rejected",
         (
             "Professor",
             "Reply",
@@ -613,6 +656,80 @@ mod tests {
         )?;
         assert_eq!(suggest(&db, &s, &m, "Example Ltd Engineer")?.target, "");
         Ok(())
+    }
+    #[test]
+    fn synthetic_corpus_classification() {
+        let m = message();
+        let cases = [
+            ("Application received", "Thank you for applying to Example Ltd.", "Confirmation"),
+            ("Your application", "Thank you for your application. We received your application for AB-123.", "Confirmation"),
+            ("Update", "Thank you for applying. After review we have decided not to move forward.", "Rejected"),
+            ("Update", "Thank you for your interest. We decided to move forward with other candidates.", "Rejected"),
+            ("Update", "Thanks for applying. Unfortunately you were not selected for this role.", "Rejected"),
+            ("Admission decision", "We are unable to offer you admission this year.", "Rejected"),
+            ("Next steps", "Thank you for applying! We would like to interview you next week.", "Interview"),
+            ("Next steps", "Please complete the online assessment within five days.", "Assessment"),
+            ("PhD application received", "We have received your application. Information on funding is online.", "Confirmation"),
+            ("Funding decision", "We are pleased to share your funding offer.", "Funding"),
+            ("Update", "Application received. Your application was unsuccessful.", "Uncertain"),
+            ("Update", "Out of office. Thank you for applying.", "Uncertain"),
+            ("Update", "Thank you for your interest in our team.", "Uncertain"),
+            ("Re: Research question", "Happy to talk next week.", "Reply"),
+        ];
+        for (subject, body, expected) in cases {
+            let text = normalized(&format!("{subject} {body}"));
+            let mut msg = m.clone();
+            msg.subject = subject.into();
+            assert_eq!(classify(&text, &msg), expected, "{subject}: {body}");
+        }
+        let mut sent = m.clone();
+        sent.sent = true;
+        assert_eq!(classify(" thank you for applying ", &sent), "Sent");
+    }
+    #[test]
+    fn short_academic_reference_is_not_a_strong_match() -> Result<()> {
+        const UNI: &str = "00000000-0000-4000-8000-000000000001";
+        const PHD: &str = "00000000-0000-4000-8000-000000000002";
+        let db = database();
+        let s = Session::new("me@example.test".into());
+        let record = |id: &str, kind: &str, status: &str, links: Vec<String>, reference: &str| {
+            let mut r = academic::Record {
+                id: id.into(),
+                kind: kind.into(),
+                name: "Synthetic".into(),
+                status: status.into(),
+                archived: false,
+                links,
+                body: Default::default(),
+            };
+            if !reference.is_empty() {
+                r.body.fields.insert("Application reference".into(), reference.into());
+            }
+            r
+        };
+        academic::save(&db, record(UNI, "University", "Applying", vec![], ""))?;
+        academic::save(&db, record(PHD, "PhD", "Submitted", vec![UNI.into()], "2026"))?;
+        let m = message();
+        let p = suggest(&db, &s, &m, "Your 2026 application has been received.")?;
+        assert_eq!(p.target, "");
+        academic::save(
+            &db,
+            record(PHD, "PhD", "Submitted", vec![UNI.into()], "GRAD-2026-0042"),
+        )?;
+        let p = suggest(&db, &s, &m, "Reference GRAD-2026-0042 has been received.")?;
+        assert_eq!((p.target.as_str(), p.strong), (PHD, true));
+        Ok(())
+    }
+    #[test]
+    fn academic_transitions_never_regress() {
+        assert_eq!(next_status("Scholarship", "Shortlisted", "Confirmation"), None);
+        assert_eq!(next_status("Scholarship", "Checking eligibility", "Confirmation").as_deref(), Some("Submitted"));
+        assert_eq!(next_status("Scholarship", "Shortlisted", "Rejected").as_deref(), Some("Rejected"));
+        assert_eq!(next_status("PhD", "Admitted", "Rejected"), None);
+        assert_eq!(next_status("PhD", "Rejected", "Confirmation"), None);
+        assert_eq!(next_status("Job", "Rejected", "Confirmation"), None);
+        assert_eq!(next_status("Job", "Offer", "Rejected"), None);
+        assert_eq!(next_status("Professor", "Not interested", "Reply"), None);
     }
     #[test]
     fn replay_five_times_late_confirmation_manual_edit_and_undo() -> Result<()> {

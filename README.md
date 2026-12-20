@@ -1,8 +1,8 @@
 # ApplyTrack
 
-Offline-first Linux application tracker under development. Desktop release candidate 1.0.0-rc.1 saves jobs, academics, tasks, documents and privacy rules locally in SQLCipher. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
+Offline-first Linux application tracker. Desktop version 1.0.0 saves jobs, academics, tasks, documents and privacy rules locally in SQLCipher. The browser preview is temporary and loses all records when reloaded. Use fictional jobs while evaluating recovery.
 
-## Release candidate
+## Test profile
 
 Use `scripts/launch-test-profile.sh` to reopen the persistent test workspace. Close any earlier test window first. This uses separate data, config and cache directories under your home directory and the same Linux login keyring. Use only synthetic records and a separate Google test account. See [release checks](docs/RELEASE.md) before using real records.
 
@@ -13,8 +13,10 @@ From the project root, run `./src-tauri/target/release/applytrack` to open the b
 For a system launcher on Ubuntu amd64, install the generated package and open ApplyTrack from the applications menu.
 
 ```bash
-sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb
 ```
+
+Installing 1.0.0 over the 1.0.0-rc.1 package (Debian version `1.0.0~rc.1`) is a normal apt upgrade with the same database format. No migration or pre-upgrade snapshot is needed.
 
 ## Protect and recover your records
 
@@ -37,11 +39,7 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libssl-dev lib
 npm run tauri dev
 ```
 
-After stopping development mode, run `npm run tauri build`. For this prerelease only, run the following after every Tauri package build before installing. It sets the Debian control version to `1.0.0~rc.1` so apt can upgrade to the final release. The filename and application version retain the SemVer spelling.
-
-```bash
-scripts/prepare-rc.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb
-```
+After stopping development mode, run `npm run tauri build`. Stable versions such as 1.0.0 need no further step. Only for a prerelease version such as `X.Y.Z-rc.N`, run `scripts/prepare-rc.sh` on the generated deb so its Debian version becomes `X.Y.Z~rc.N` and sorts before the stable release. Never run it on a stable package.
 
 See [progress and test plan](docs/PROGRESS.md).
 
@@ -62,7 +60,7 @@ cargo check --locked --offline --release --features tauri/custom-protocol
 From a fresh terminal in the project root with a graphical session, stop Vite and run the following with the specific package path if multiple builds exist.
 
 ```bash
-scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb
+scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb
 ```
 
 The script requires desktop-file-utils. It extracts the package into a temporary directory, checks the desktop entry, icon and runtime libraries, then launches the packaged binary with isolated settings. With `--smoke-test`, React runs ten synthetic privacy checks and sends the native version back to Rust after mounting. Rust checks the version and closes the window. A normal launch stays open.
@@ -95,7 +93,7 @@ Expand **Reminders and notifications** to change offsets or clear a rule. Privat
 
 Use **Documents** in the desktop app to choose or drop a supported file up to 20 MB. Select the exact records for that version. Changed contents create a separate version even with the same name. Identical copies share one file and retain existing links. Searching by record name finds its documents. Only open trusted documents. Native preview creates a temporary plaintext file, removed after five minutes or on normal exit. Crashes and external viewer caches can leave copies.
 
-Export a portable backup before upgrading. Restoring a backup from before 0.5.0 replaces the entire workspace and clears tasks and document copies. Each daily snapshot includes the vault and can consume significant space. Snapshot pruning is still manual.
+Export a portable backup before upgrading. Restoring a backup from before 0.5.0 replaces the entire workspace and clears tasks and document copies. Each daily snapshot includes the vault. Since 1.0.0, ApplyTrack keeps the newest 30 daily snapshots plus one per week for 12 weeks and one per month for 12 months, and deletes older `daily-*.db` files after a new daily snapshot succeeds. Upgrade and pre-restore snapshots and your exports are never pruned.
 
 ## Offline email privacy simulator in 0.6.0
 
@@ -109,14 +107,15 @@ Rules apply to plain parsed addresses, visible recipients and available Bcc, lab
 
 ## Gmail test account in 0.7.0
 
-This is a development integration. Live Google sign-in and sync have not been verified. Use a dedicated test mailbox containing only synthetic messages. Do not connect your primary mailbox yet.
+Live Google sign-in and an empty-mailbox sync were verified with a dedicated test account. Nonempty live mail is still covered only by synthetic provider tests. Use a dedicated test mailbox containing only synthetic messages. Do not connect your primary mailbox yet.
 
 1. In a separate [Google Cloud project](https://console.cloud.google.com/), enable Gmail API. Configure Google Auth Platform for Testing and register the test address under Audience. Create an OAuth client of type Desktop app and download its JSON outside this repository.
 2. Open **Privacy**. Replace the example rules with the test contacts, protected addresses and labels. Use a short history range. Run the offline examples and save the rules.
 3. Open **Gmail**, review the scope warning, acknowledge it and choose **Connect test account**. Select the downloaded JSON in the native picker and enter the primary address of the test account. Complete Google authorization in the system browser. Do not paste credentials into chat.
 4. Select **Sync now**. Review metadata counts. Eligible and Needs review count pending unique items in the current window. Excluded counts messages skipped during the last run. Manual is the default. You can also select startup or every 15 minutes while open.
 5. To test offline recovery, interrupt connectivity during a sync and retry after reconnecting. Verify the last successful checkpoint remains unchanged on failure. Compare counts after a restart and after repeating sync. Save changed rules to clear existing decisions and rescan.
-6. **Disconnect locally** clears the local session and keyring entry. **Revoke and disconnect** requests revocation from Google first. If Google refuses or the keyring is unavailable, review [Google Account connections](https://myaccount.google.com/connections). Restoring an archive disconnects locally. Reconnect explicitly afterward.
+6. Google test projects expire sign-in after about seven days. When sync reports that authorization expired, choose **Reconnect test account** and sign in with the same address. The checkpoint, pending review items and imports are kept. A different account is refused and its new grant is revoked.
+7. **Disconnect locally** clears the local session and keyring entry. **Revoke and disconnect** requests revocation from Google first. A token that already expired or was revoked counts as revoked. If Google refuses otherwise or the keyring is unavailable, review [Google Account connections](https://myaccount.google.com/connections). Restoring an archive disconnects locally. Reconnect explicitly afterward.
 
 The [Gmail read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes) is restricted and permits broader access than the metadata requests made here. Local policy cannot limit a stolen token. External projects in Testing generally receive [refresh tokens that expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration) for this scope. Reconnect if required.
 
@@ -143,7 +142,13 @@ In **Jobs**, expand **Table options & bulk changes** to choose sorting, save a s
 On Wayland, build the Rust tests as described above. Use the executable path printed by Cargo on the Running unittests line, relative to src-tauri. From the repository root run the following, replacing HASH with that build's suffix.
 
 ```bash
-scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/deps/applytrack-HASH
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_0.6.0_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH
+```
+
+To rehearse a same-schema upgrade from the release candidate, add `same-schema`. It also checks that no migration snapshot is created and that a portable backup restores into a fresh profile.
+
+```bash
+scripts/check-upgrade.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0-rc.1_amd64.deb src-tauri/target/release/bundle/deb/ApplyTrack_1.0.0_amd64.deb src-tauri/target/release/deps/applytrack-HASH same-schema
 ```
 
 Use trusted local builds only. The script opens and stops three desktop windows in a temporary home with a private D-Bus and keyring. Leave those windows alone while the Rust test seeds a synthetic job, verifies the upgrade from schema 5 to 7 and restores the pre-upgrade snapshot. The script removes its temporary profile on exit.
