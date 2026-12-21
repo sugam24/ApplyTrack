@@ -14,7 +14,7 @@
     const clipped = $$('button, h1, h2').filter(b => !b.classList.contains('chip') && b.offsetParent && b.scrollWidth > b.clientWidth + 2 && getComputedStyle(b).overflow !== 'visible').map(txt).slice(0, 5);
     check(label + ' no clipped buttons', !clipped.length, clipped.join(' / '));
   };
-  for (const p of ['Dashboard', 'Applications', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
+  for (const p of ['Dashboard', 'Applications', 'Saved links', 'Templates', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
     go(p); await sleep(400); await pageCheck(p);
   }
   go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);
@@ -23,6 +23,18 @@
   click(btn('Drop a CV')); await until(dlg); await sleep(200); await pageCheck('Drop a CV'); await escapeAll();
   show('Academics'); await sleep(300);
   for (const k of ['Programs', 'Scholarships', 'Professors']) { radio('Academic records', k); await sleep(300); await pageCheck(k); click($('#add-record')); await until(dlg); await sleep(200); await pageCheck('Add ' + k); await escapeAll(); }
+  radio('Academic records', 'Programs'); await sleep(300); click(btn('Add from link')); await until(dlg); await sleep(200); await pageCheck('Program from link'); await escapeAll();
+  go('Templates'); await sleep(300); show('Academics'); await sleep(300);
+  if (!$('.catlist')) { click(btn('Add category')); await until(dlg); await sleep(150); setv(inp('Name'), 'Narrow check'); click($('footer button.primary', dlg())); await until(() => !dlg(), 3000); await sleep(300); }
+  await pageCheck('Templates with a category');
+  click(btn('Add template')); await until(dlg); await sleep(200); await pageCheck('Add template'); await escapeAll();
+  click(btn('Your details')); await until(dlg); await sleep(200); await pageCheck('Your details'); await escapeAll();
+  go('Saved links'); await sleep(300);
+  click(btn('Save a link')); await until(dlg); await sleep(200); await pageCheck('Save a link'); await escapeAll();
+  go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);
+  click(btn('Add from link')); await until(dlg); await sleep(200); await pageCheck('Job from link'); await escapeAll();
+  const r = $('table.records tbody tr');
+  if (r) { click(r); const p = await until(dlg); await sleep(200); click(btn('Write email', p)); await sleep(400); await pageCheck('Write email'); await escapeAll(); }
   go('Calendar'); await sleep(300);
   for (const v of ['Day', 'Week', 'Month', 'Year', 'Agenda']) { const b = $$('[role=radio]').find(x => txt(x) === v); if (b) { click(b); await sleep(300); await pageCheck('Calendar ' + v); } }
   click(btn('Add to calendar')); await until(dlg); await sleep(200); await pageCheck('Add to calendar'); await escapeAll();
