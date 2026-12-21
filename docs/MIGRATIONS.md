@@ -60,6 +60,18 @@ Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, int
 
 Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
 
+## Storage format 14: watched companies and paper reviews (1.8.0)
+
+Migration 014 adds five tables and changes no existing row:
+
+- `watches(id, name, url, method, board, keywords, match_all, places, notify, added, checked, status, snapshot, position)`: a company's career page. `method` is `greenhouse`, `lever`, `ashby`, `workable`, `smartrecruiters`, `personio`, `recruitee` or `page`; `board` names the list for the first seven. `snapshot` is the page's text from the last check (page method only). `checked` is local time `YYYY-MM-DD HH:MM`; `status` is the last check's summary or "Last check failed: …". Changing the link, method or board clears `snapshot` and `checked`.
+- `watch_roles(watch, key, title, location, url, posted, first_seen, last_seen, state, matched)`: every role ever seen on a watched list, keyed by the list's own id, so a role is never new twice. `state` is `new`, `saved`, `added` or `dismissed`; `matched` says whether it fits the current keywords and places and is recomputed when they change. Rows are kept when a role leaves the list.
+- `watch_changes(id, watch, found, added, state)`: the new lines found on a page without a list; `state` is `new`, `seen` or `dismissed`.
+- `papers(id, title, authors, year, venue, link, file, status, rating, summary, ideas, strengths, weaknesses, relevance, questions, notes, added, updated)`: a paper review; `file` is the checksum of its PDF in `documents` (category "Paper"), `status` is `to_read`, `reading` or `done`, `rating` 0–5.
+- `paper_links(paper, record)`: the professors (academic records) a paper belongs to. The PDF is also linked to each of them in `document_links`.
+
+Roles, changes and links are deleted with their company or paper (`ON DELETE CASCADE`), which happens only after the person confirms and the Undo time has passed. Backups and restores copy the five tables when both copies are format 14. Restoring an older backup clears watched companies and paper reviews (the PDFs are restored with the documents). The upgrade keeps a verified `Backups/before-v14-<uuid>.db` snapshot first.
+
 ## Storage format 13: your CVs, their versions and the CV sent with each email (1.7.0)
 
 Migration 013 adds three tables and one column, and changes no existing row:

@@ -96,6 +96,14 @@ All screenshots use made-up sample records.
 
 ![Your CVs on the Documents page: one card per general CV with Replace, View and Versions](docs/images/cvs.png)
 
+**Company watch**: new roles from the job lists of companies you chose, checked once a day.
+
+![Company watch with new roles from watched companies and their actions](docs/images/company-watch.png)
+
+**Paper reviews**: the papers you read for each professor, with your notes.
+
+![Papers list with reading status, rating and the professors each paper belongs to](docs/images/papers.png)
+
 **Write email**: a template filled for one professor, ready to open in Gmail or your mail app.
 
 ![Write email window with the filled-in email and the placeholders still to fill](docs/images/write-email.png)
@@ -117,11 +125,12 @@ All screenshots use made-up sample records.
 The sidebar has these pages:
 
 - **Dashboard**: today's tasks, upcoming deadlines and records waiting for a reply.
-- **Applications**: switch between **Academics** (Programs, Scholarships, Professors) and **Professional** (Jobs, CV drops).
+- **Applications**: switch between **Academics** (Programs, Scholarships, Professors, Papers) and **Professional** (Jobs, CV drops).
   - Each record gets a permanent tag: J for jobs, A for academic records, D for CV drops.
   - Rows show how long ago you applied, such as "2 wk ago".
   - Use **CV drops** for CVs left with companies that have no opening. **Drop again** keeps every earlier drop and the CV you sent each time.
 - **Saved links**: jobs and programs to look at later, with a note and an apply-by date. **Make a job** or **Make a program** turns one into a record.
+- **Company watch**: career pages of companies you choose, checked once a day. New roles that fit your keywords and places (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Personio, Recruitee), or the new lines on a careers page without a job list. **Add to Jobs**, **Save for later** or **Dismiss** each one.
 - **Templates**: the emails you send most, in your own categories, with placeholders such as `{last_name}`, `{research_area}` or `{company}`.
 - **Calendar**: deadlines, interviews, follow-ups and your own tasks, in Day, Week, Month, Year or Agenda view. You can export items to an `.ics` file for GNOME Calendar or Google Calendar.
 - **Documents**: every file, and where you used it. PDFs, images and text open inside ApplyTrack. **Your CVs** at the top keeps your general CVs ("Data engineering", "AI/ML", "Research"…) with a **Replace** button; every earlier version is kept, and each application remembers the exact version you sent.
@@ -139,6 +148,7 @@ Tips:
 - **Germany.** Turn on **Applies via uni-assist** for a program to get a reminder to request your VPD 8 weeks before the deadline.
 - **Fees in your currency.** Fees and salaries in other currencies also show roughly in NPR (or the currency you choose in Settings), from daily central bank rates.
 
+- **Paper reviews.** Open a professor and choose **Add paper** under Papers: the paper's details, an optional PDF, To read / Reading / Done, a rating, and your notes (summary, key ideas, strengths, weaknesses, relevance to your research, questions to ask). One paper can belong to several professors. **Academics › Papers** lists and searches them all. Nothing is looked up online.
 - **Search with several keywords.** Type a word and press Enter (or type a comma) to keep it, then add more. Choose **Match all** or **Match any**. Each page remembers its filters and search.
 - **Export one record.** Open a record and choose **Export**: a text file, or a PDF through the print window ("Print to File").
 - **Forms never lose what you typed.** Esc, clicking outside, ×, Cancel and closing the app all ask before throwing away unsaved changes.
