@@ -1,4 +1,5 @@
 mod academic;
+mod cvs;
 mod desktop;
 mod drops;
 mod fetch;

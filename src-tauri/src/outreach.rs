@@ -43,6 +43,9 @@ pub struct Email {
     pub template: String,
     pub subject: String,
     pub body: String,
+    /// Checksum of the CV file that went with the email, or empty.
+    #[serde(default)]
+    pub cv: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -120,7 +123,11 @@ pub fn list(db: &Connection) -> Result<Outreach> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let emails = db
-        .prepare("SELECT id,target,sent,recipient,template,subject,body FROM emails ORDER BY sent DESC,rowid DESC")?
+        .prepare(if crate::cvs::present(db)? {
+            "SELECT id,target,sent,recipient,template,subject,body,cv FROM emails ORDER BY sent DESC,rowid DESC"
+        } else {
+            "SELECT id,target,sent,recipient,template,subject,body,'' FROM emails ORDER BY sent DESC,rowid DESC"
+        })?
         .query_map([], |r| {
             Ok(Email {
                 id: r.get(0)?,
@@ -130,6 +137,7 @@ pub fn list(db: &Connection) -> Result<Outreach> {
                 template: r.get(4)?,
                 subject: r.get(5)?,
                 body: r.get(6)?,
+                cv: r.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -287,6 +295,12 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
     } else {
         email.subject.trim().chars().take(200).collect()
     };
+    if !email.cv.is_empty() {
+        let known: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM documents WHERE digest=?)", [&email.cv], |r| r.get(0))?;
+        if !known {
+            return Err("That CV file is no longer in ApplyTrack. Choose another.".into());
+        }
+    }
     let job: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=0)",
         [&email.target],
@@ -306,6 +320,13 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
             tx.execute(
                 "INSERT INTO job_details VALUES(?,'followUp',?) ON CONFLICT(job,field) DO UPDATE SET value=excluded.value",
                 params![email.target, follow_up],
+            )?;
+        }
+        if !email.cv.is_empty() {
+            // The job keeps the exact CV file sent unless one was already chosen.
+            tx.execute(
+                "INSERT INTO job_details VALUES(?,'cv',?) ON CONFLICT(job,field) DO NOTHING",
+                params![email.target, format!("doc:{}", email.cv)],
             )?;
         }
         tx.execute(
@@ -356,7 +377,7 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
         academic::save(tx, record)?;
     }
     tx.execute(
-        "INSERT INTO emails VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO emails(id,target,sent,recipient,template,subject,body,cv) VALUES(?,?,?,?,?,?,?,?)",
         params![
             email.id,
             email.target,
@@ -364,9 +385,13 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
             email.recipient.trim(),
             email.template,
             email.subject,
-            email.body
+            email.body,
+            email.cv
         ],
     )?;
+    if !email.cv.is_empty() {
+        tx.execute("INSERT OR IGNORE INTO document_links VALUES(?,?)", params![email.cv, email.target])?;
+    }
     Ok(())
 }
 

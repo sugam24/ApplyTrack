@@ -206,12 +206,12 @@ pub fn notify(db: &Connection, ids: Vec<String>) -> Result<()> {
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Document {
-    digest: String,
+    pub(crate) digest: String,
     filename: String,
-    category: String,
+    pub(crate) category: String,
     created: String,
     size: i64,
-    links: Vec<String>,
+    pub(crate) links: Vec<String>,
     /// The plain copy in the Documents folder, when it exists.
     path: Option<String>,
 }

@@ -4,6 +4,7 @@ const SERIALS: &str = include_str!("../migrations/009.sql");
 const DROPS: &str = include_str!("../migrations/010.sql");
 const COUNTRY: &str = include_str!("../migrations/011.sql");
 const OUTREACH: &str = include_str!("../migrations/012.sql");
+const CVS: &str = include_str!("../migrations/013.sql");
 use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
@@ -142,7 +143,7 @@ fn save_with(
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 /// The storage format this build writes.
-const CURRENT: i64 = 12;
+const CURRENT: i64 = 13;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -199,6 +200,30 @@ pub enum Action {
     },
     /// Deletes a template, or a category with its templates, after the page's undo time.
     Unshelve {
+        id: String,
+    },
+    /// Adds or renames one of the person's general CVs.
+    Cv {
+        cv: crate::cvs::Cv,
+    },
+    /// A new file for a CV: it becomes the current version, older ones stay.
+    CvFile {
+        id: String,
+        filename: String,
+        encoded: String,
+    },
+    /// Makes an earlier version of a CV the current one again.
+    CvCurrent {
+        id: String,
+        digest: String,
+    },
+    /// The CV a template category usually sends ("" for none).
+    CvDefault {
+        category: String,
+        cv: String,
+    },
+    /// Removes a CV from the list after the page's undo time. Files stay.
+    Uncv {
         id: String,
     },
     TemplatesText {
@@ -388,7 +413,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12,13)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -470,7 +495,11 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             tables.extend([
                 ("SELECT id,track,name,position FROM template_categories ORDER BY rowid", "INSERT INTO template_categories VALUES(?,?,?,?)"),
                 ("SELECT id,category,name,subject,body,follow_up,position FROM templates ORDER BY rowid", "INSERT INTO templates VALUES(?,?,?,?,?,?,?)"),
-                ("SELECT id,target,sent,recipient,template,subject,body FROM emails ORDER BY rowid", "INSERT INTO emails VALUES(?,?,?,?,?,?,?)"),
+                if version(from)? >= 13 {
+                    ("SELECT id,target,sent,recipient,template,subject,body,cv FROM emails ORDER BY rowid", "INSERT INTO emails(id,target,sent,recipient,template,subject,body,cv) VALUES(?,?,?,?,?,?,?,?)")
+                } else {
+                    ("SELECT id,target,sent,recipient,template,subject,body FROM emails ORDER BY rowid", "INSERT INTO emails(id,target,sent,recipient,template,subject,body) VALUES(?,?,?,?,?,?,?)")
+                },
                 ("SELECT id,kind,url,note,apply_by,added,record FROM saved_links ORDER BY rowid", "INSERT INTO saved_links VALUES(?,?,?,?,?,?,?)"),
             ]);
         }
@@ -502,6 +531,17 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
         tx.execute("DELETE FROM mail_events", [])?;
         if version(from)? >= 7 {
             tables.push(("SELECT fingerprint,conversation,target,event,received,undo,undone FROM mail_events ORDER BY rowid","INSERT INTO mail_events VALUES(?,?,?,?,?,?,?)"));
+        }
+    }
+    // CVs point at documents and template categories, so they come last.
+    if version(&tx)? >= 13 {
+        tx.execute_batch("DELETE FROM category_cvs; DELETE FROM cv_versions; DELETE FROM cvs;")?;
+        if version(from)? >= 13 {
+            tables.extend([
+                ("SELECT id,name,track,position FROM cvs ORDER BY rowid", "INSERT INTO cvs VALUES(?,?,?,?)"),
+                ("SELECT cv,digest,added FROM cv_versions ORDER BY rowid", "INSERT INTO cv_versions VALUES(?,?,?)"),
+                ("SELECT category,cv FROM category_cvs ORDER BY rowid", "INSERT INTO category_cvs VALUES(?,?)"),
+            ]);
         }
     }
     for (select, insert) in tables {
@@ -573,6 +613,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 12 {
             archive.execute_batch(OUTREACH)?;
+        }
+        if version(db)? >= 13 {
+            archive.execute_batch(CVS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -737,6 +780,7 @@ impl Store {
             tx.execute_batch(DROPS)?;
             tx.execute_batch(COUNTRY)?;
             tx.execute_batch(OUTREACH)?;
+            tx.execute_batch(CVS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
@@ -781,7 +825,10 @@ impl Store {
             if version(&tx)? == 10 {
                 tx.execute_batch(COUNTRY)?;
             }
-            tx.execute_batch(OUTREACH)?;
+            if version(&tx)? == 11 {
+                tx.execute_batch(OUTREACH)?;
+            }
+            tx.execute_batch(CVS)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -933,6 +980,28 @@ impl Store {
             }
             Action::Unshelve { id } => {
                 outreach::delete(&tx, &id)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Cv { cv } => {
+                crate::cvs::save(&tx, cv)?;
+                return Ok(tx.commit()?);
+            }
+            Action::CvFile { id, filename, encoded } => {
+                crate::cvs::replace(&tx, &id, filename, encoded)?;
+                return Ok(tx.commit()?);
+            }
+            Action::CvCurrent { id, digest } => {
+                crate::cvs::restore(&tx, &id, &digest)?;
+                return Ok(tx.commit()?);
+            }
+            Action::CvDefault { category, cv } => {
+                crate::cvs::default_for(&tx, &category, &cv)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Uncv { id } => {
+                if !crate::cvs::delete(&tx, &id)? {
+                    return Err("CV not found. Reload and try again.".into());
+                }
                 return Ok(tx.commit()?);
             }
             Action::TemplatesText { text } => {
@@ -1393,6 +1462,7 @@ pub struct Workspace {
     academics: Vec<academic::Record>,
     drops: Vec<drops::CvDrop>,
     outreach: outreach::Outreach,
+    cvs: crate::cvs::Library,
 }
 #[tauri::command]
 pub async fn records(
@@ -1525,6 +1595,7 @@ fn dispatch(
         academics: academic::list(&store.db).map_err(|_| OPEN_ERROR)?,
         drops: drops::list(&store.db).map_err(|_| OPEN_ERROR)?,
         outreach: outreach::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        cvs: crate::cvs::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
 }
 
@@ -2161,14 +2232,92 @@ mod tests {
             assert_eq!(version(&old)?, 11);
         }
         let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 12);
+        assert_eq!(version(&store.db)?, CURRENT);
         assert_eq!(store.jobs()?.len(), 1);
         let snapshots = fs::read_dir(dir.path())?
             .flatten()
-            .filter(|f| f.file_name().to_string_lossy().starts_with("before-v12-"))
+            .filter(|f| f.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-")))
             .count();
         assert_eq!(snapshots, 1);
         assert_eq!(outreach::list(&store.db)?, outreach::Outreach::default());
+        Ok(())
+    }
+
+    #[test]
+    fn format_twelve_upgrades_to_cvs_and_keeps_emails() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        {
+            let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+            for m in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL, EVENTS, FILES, SERIALS, DROPS, COUNTRY, OUTREACH] {
+                old.execute_batch(m)?;
+            }
+            old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Applied','2026-12-01',0);
+                INSERT INTO emails VALUES('e1','legacy','2026-12-01','hr@example.test','By hand','Hello','Body');")?;
+            assert_eq!(version(&old)?, 12);
+        }
+        let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 13);
+        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("before-v13-")).count();
+        assert_eq!(snapshots, 1);
+        let emails = outreach::list(&store.db)?.emails;
+        assert_eq!((emails.len(), emails[0].cv.as_str()), (1, ""));
+        assert_eq!(crate::cvs::list(&store.db)?, crate::cvs::Library::default());
+        Ok(())
+    }
+
+    #[test]
+    fn cv_versions_are_kept_replaced_and_restored() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let cv = |name: &str| crate::cvs::Cv { id: String::new(), name: name.into(), track: "professional".into(), position: 0, versions: vec![] };
+        store.change(Action::Cv { cv: cv("Data engineering") })?;
+        store.change(Action::Cv { cv: cv("AI/ML") })?;
+        assert!(store.change(Action::Cv { cv: cv("data ENGINEERING") }).is_err());
+        assert!(store.change(Action::Cv { cv: crate::cvs::Cv { track: "other".into(), ..cv("Research") } }).is_err());
+        let id = crate::cvs::list(&store.db)?.cvs[0].id.clone();
+        let file = |text: &str, name: &str| Action::CvFile { id: id.clone(), filename: name.into(), encoded: BASE64_STANDARD.encode(text) };
+        store.change(file("%PDF synthetic v1", "Data engineering CV.pdf"))?;
+        store.change(file("%PDF synthetic v2", "Data engineering CV.pdf"))?;
+        // The same file as the current version is refused; nothing is replaced.
+        assert!(store.change(file("%PDF synthetic v2", "again.pdf")).is_err());
+        assert!(store.change(Action::CvFile { id: id.clone(), filename: "cv.exe".into(), encoded: BASE64_STANDARD.encode("x") }).is_err());
+        let lib = crate::cvs::list(&store.db)?;
+        let versions = &lib.cvs[0].versions;
+        assert_eq!(versions.len(), 2);
+        let (v2, v1) = (versions[0].digest.clone(), versions[1].digest.clone());
+        // Both files are ordinary documents of type CV.
+        let docs = organizer::documents(&store.db, Path::new("/nonexistent"))?;
+        assert_eq!(docs.iter().filter(|d| d.category == "CV").count(), 2);
+        store.change(Action::CvCurrent { id: id.clone(), digest: v1.clone() })?;
+        assert_eq!(crate::cvs::list(&store.db)?.cvs[0].versions[0].digest, v1);
+        // An email logs the exact file sent; the job keeps it as its CV.
+        store.change(Action::Save { id: None, draft: sample(), uploads: vec![] })?;
+        let job = store.jobs()?[0].id.clone();
+        let email = outreach::Email { id: String::new(), target: job.clone(), sent: "2026-12-21".into(), recipient: "hr@example.test".into(), template: "By hand".into(), subject: "Application".into(), body: "Hello".into(), cv: v2.clone() };
+        store.change(Action::Sent { sent: outreach::Sent { email: email.clone(), status: String::new(), follow_up: String::new() } })?;
+        assert_eq!(outreach::list(&store.db)?.emails[0].cv, v2);
+        assert_eq!(store.jobs()?[0].details["cv"], format!("doc:{v2}"));
+        let linked = organizer::documents(&store.db, Path::new("/nonexistent"))?.into_iter().find(|d| d.digest == v2).unwrap();
+        assert!(linked.links.contains(&job));
+        assert!(store.change(Action::Sent { sent: outreach::Sent { email: outreach::Email { cv: "0".repeat(64), ..email }, status: String::new(), follow_up: String::new() } }).is_err());
+        // A template category can name its usual CV.
+        store.change(Action::Category { category: outreach::Category { id: String::new(), track: "professional".into(), name: "Data engineer".into(), position: 0 } })?;
+        let cat = outreach::list(&store.db)?.categories[0].id.clone();
+        store.change(Action::CvDefault { category: cat.clone(), cv: id.clone() })?;
+        assert_eq!(crate::cvs::list(&store.db)?.defaults[&cat], id);
+        // Backup and restore keep the CVs, their versions and defaults.
+        let archive = dir.path().join("cvs.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let other_dir = tempfile::tempdir()?;
+        let mut other = Store::open(other_dir.path().into(), |_| Ok("synthetic".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        assert_eq!(crate::cvs::list(&other.db)?, crate::cvs::list(&store.db)?);
+        // Removing a CV from the list keeps every file.
+        store.change(Action::Uncv { id: id.clone() })?;
+        assert_eq!(crate::cvs::list(&store.db)?.cvs.len(), 1);
+        assert!(crate::cvs::list(&store.db)?.defaults.is_empty());
+        assert_eq!(organizer::documents(&store.db, Path::new("/nonexistent"))?.iter().filter(|d| d.category == "CV").count(), 2);
+        assert!(store.change(Action::Uncv { id }).is_err());
         Ok(())
     }
 
@@ -2187,7 +2336,7 @@ mod tests {
         store.change(Action::Save { id: None, draft: sample(), uploads: vec![] })?;
         let job = store.jobs()?[0].id.clone();
         store.db.execute("UPDATE jobs SET status='Saved', applied='' WHERE id=?", [&job])?;
-        let email = |target: &str| outreach::Email { id: String::new(), target: target.into(), sent: "2026-12-21".into(), recipient: "hiring@example.test".into(), template: "Data engineer › Cold email".into(), subject: "Data Engineer at Example".into(), body: "Dear Alex,".into() };
+        let email = |target: &str| outreach::Email { id: String::new(), target: target.into(), sent: "2026-12-21".into(), recipient: "hiring@example.test".into(), template: "Data engineer › Cold email".into(), subject: "Data Engineer at Example".into(), body: "Dear Alex,".into(), cv: String::new() };
         store.change(Action::Sent { sent: outreach::Sent { email: email(&job), status: "Applied".into(), follow_up: "2026-12-28".into() } })?;
         let j = store.jobs()?.into_iter().find(|j| j.id == job).unwrap();
         assert_eq!((j.status.as_str(), j.date.as_str()), ("Applied", "2026-12-21"));
