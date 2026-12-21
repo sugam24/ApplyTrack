@@ -13,7 +13,7 @@ A new **Templates** page (sidebar, under Track) keeps the emails you send most, 
 
 ## Write email
 
-**Write email** in a job's, professor's or program's details (and in the ⋯ menu of a row) picks a category and template, fills it for that record and shows the email to edit. Placeholders that are still empty must be filled or removed before it opens.
+**Write email** in a job's, professor's or program's details (and in the ⋯ menu of an academic row; for several jobs, tick them and choose **Write emails, one by one**) picks a category and template, fills it for that record and shows the email to edit. Placeholders that are still empty must be filled or removed before it opens.
 
 - **Open in Gmail** opens Gmail's compose window in your browser; **Open in mail app** uses your default mail program. ApplyTrack never reads or sends mail.
 - A very long message is copied instead, ready to paste.
