@@ -193,7 +193,7 @@ export const shortPeriod = (p: string) =>
     ? monthNames[Number(p.slice(5, 7)) - 1] + " ’" + p.slice(2, 4)
     : Number(p.slice(8)) + " " + monthNames[Number(p.slice(5, 7)) - 1];
 
-export default function Analytics({ facts }: { facts: Fact[] }) {
+export default function Analytics({ facts, mail = true }: { facts: Fact[]; mail?: boolean }) {
   const app = useApp();
   const { jobs, academics, track } = app;
   const [range, setRange] = useState<Range>("all");
@@ -273,7 +273,7 @@ export default function Analytics({ facts }: { facts: Fact[] }) {
             ["No reply", String(r.noReply), "Marked as no response"],
             ["Days to first email reply", r.days, r.responses ? `Average over ${r.responses} from Gmail` : "Needs Gmail imports"],
           ] as const
-        ).map(([label, value, hint]) => (
+        ).filter(([label]) => mail || label !== "Days to first email reply").map(([label, value, hint]) => (
           <section className="kpi" key={label}>
             <small>{label}</small>
             <b>{value}</b>
@@ -357,8 +357,7 @@ export default function Analytics({ facts }: { facts: Fact[] }) {
       </div>
       <p className="footnote">
         Counts include applications with an applied or submitted date in the period. “Got an answer” counts any reply,
-        interview, rejection or decision, from your status changes or from Gmail. Email reply time uses imported Gmail
-        events only.
+        interview, rejection or decision{mail ? ", from your status changes or from Gmail. Email reply time uses imported Gmail events only." : ", from your status changes."}
       </p>
     </div>
   );

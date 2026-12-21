@@ -13,7 +13,6 @@ Current version: **1.5.2**
 - [Your data and backups](#your-data-and-backups)
 - [Screenshots](#screenshots)
 - [Using ApplyTrack](#using-applytrack)
-- [Gmail (optional)](#gmail-optional)
 - [Build it yourself](#build-it-yourself)
 - [Checks for developers](#checks-for-developers)
 - [More documentation](#more-documentation)
@@ -75,7 +74,7 @@ Good to know:
 
 - Only one ApplyTrack window can edit the folder at a time.
 - Nothing is deleted automatically. Records in **Trash & archive** stay until you choose **Delete forever**, which asks first and offers Undo for a few seconds.
-- If you connect Gmail, the sign-in stays in the Linux login keyring and is never written to this folder.
+- ApplyTrack does not connect to any email account. Gmail import code is in the source but turned off.
 
 ## Screenshots
 
@@ -112,7 +111,6 @@ The sidebar has these pages:
 - **Organizations**: companies and universities, with their roles and programs.
 - **Import & export**: jobs from and to CSV files.
 - **Trash & archive**: restore records, or delete them for good.
-- **Gmail** and **Privacy**: optional email import with your own privacy rules.
 - **Settings**: theme, text size, your list of countries, keyboard shortcuts and your data folder.
 
 Tips:
@@ -122,20 +120,6 @@ Tips:
 - **Forms never lose what you typed.** Esc, clicking outside, ×, Cancel and closing the app all ask before throwing away unsaved changes.
 - **Keyboard shortcuts.** Ctrl+K searches the current page, Ctrl+N adds a record, Ctrl+Enter saves the open form and Esc closes a window or menu.
 - **Reminders.** Desktop alerts are opt-in. To get them while the window is closed, tick **Keep reminders running** in the Calendar's Reminder settings. ApplyTrack then starts at login in the tray, and closing the window only hides it. Use **Quit ApplyTrack** in the tray menu to stop it.
-
-## Gmail (optional)
-
-Gmail import is still being tested. Use a separate test Google account with synthetic messages only, not your main mailbox.
-
-1. In your own [Google Cloud project](https://console.cloud.google.com/), enable the Gmail API. Set the Google Auth Platform to **Testing** and add the test address under **Audience**. Create an OAuth client of type **Desktop app** and download its JSON file outside this repository.
-2. Open **Privacy**. Set the contacts, protected addresses and labels, choose a short history range, try the offline examples, and save the rules.
-3. Open **Gmail**, read the scope warning and choose **Connect test account**. Pick the downloaded JSON file, enter the test address and finish signing in in your browser.
-4. Choose **Sync now**. Only message metadata is read during sync. A message's text is read only when you choose **Read once** or **Analyze selected**, and nothing is ever sent.
-5. Review the suggestions. Approve the ones that are right, or use **Undo** under **Imported events** later.
-
-Google test projects end the sign-in after about seven days. When sync says so, choose **Reconnect test account**. **Disconnect locally** removes the local sign-in. **Revoke and disconnect** also asks Google to cancel access.
-
-The Gmail read-only scope allows more access than ApplyTrack uses. See Google's [scope documentation](https://developers.google.com/workspace/gmail/api/auth/scopes) and [token expiry rules](https://developers.google.com/identity/protocols/oauth2#expiration).
 
 ## Build it yourself
 

@@ -209,3 +209,9 @@ Not verified: the user's own folder upgrading to format 9 (it happens on their f
 - Open in Gmail adds `authuser` with the connected address, so it opens the test account instead of the browser's first account.
 
 Native checks: 45 Rust tests (new: Open link, No response rejection), release build and `--smoke-test` in a throwaway HOME. Browser checks: 50 jsdom tests (new: Link to list), production build, WebKitGTK walk-through 70/70 at three sizes. Live Gmail steps are left to the user with the test profile.
+
+## Gmail turned off (2026-12-21)
+
+The user decided not to connect any mailbox. `GMAIL = false` in src/App.tsx hides the Gmail and Privacy pages, stops all Gmail calls, drops the Gmail status text and the Insights "Days to first email reply" tile. The Rust code and earlier fixes stay. README no longer describes Gmail setup.
+
+Browser checks: 50 jsdom tests, production build, WebKitGTK walk-through (forms 69/69 with a new "gmail hidden" step, three sizes 66/66). Native: release .deb build and `--smoke-test` in a throwaway HOME.

@@ -222,7 +222,7 @@ export function SettingsPage({
           <h3>Restore</h3>
           <p className="muted">
             Restoring replaces all current records with the copy you choose. Your current records are saved to Backups
-            first, and Gmail disconnects until you reconnect it.
+            first.
           </p>
           <div className="inline">
             <button disabled={busy} onClick={() => app.run({ kind: "LocalRestore" })}>
@@ -235,7 +235,7 @@ export function SettingsPage({
         </section>
       )}
       <p className="muted small">
-        ApplyTrack {version} · {mail}
+        ApplyTrack {version}{mail && " · " + mail}
       </p>
     </div>
   );

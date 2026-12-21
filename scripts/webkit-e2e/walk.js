@@ -208,9 +208,15 @@
   });
 
   /* ---------- every page renders, no overflow ---------- */
-  for (const p of ['Dashboard', 'Applications', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Gmail', 'Privacy', 'Settings']) {
+  for (const p of ['Dashboard', 'Applications', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
     await step('page ' + p, async () => { go(p); await sleep(350); check(p + ' no overflow', !overflowX()); check(p + ' has heading', $('h1')); });
   }
+  await step('gmail hidden', async () => {
+    const nav = $$('nav button, nav a').map(txt).join('|');
+    check('no Gmail or Privacy in sidebar', !/Gmail|Privacy/.test(nav), nav);
+    go('Insights'); await sleep(300);
+    check('no Gmail reply tile', !/Days to first email reply|Gmail/.test(txt($('main') || document.body)));
+  });
   window.__e2e.shots.push('end');
   await finish();
 })();

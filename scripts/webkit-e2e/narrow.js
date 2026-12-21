@@ -14,7 +14,7 @@
     const clipped = $$('button, h1, h2').filter(b => !b.classList.contains('chip') && b.offsetParent && b.scrollWidth > b.clientWidth + 2 && getComputedStyle(b).overflow !== 'visible').map(txt).slice(0, 5);
     check(label + ' no clipped buttons', !clipped.length, clipped.join(' / '));
   };
-  for (const p of ['Dashboard', 'Applications', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Gmail', 'Privacy', 'Settings']) {
+  for (const p of ['Dashboard', 'Applications', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
     go(p); await sleep(400); await pageCheck(p);
   }
   go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);

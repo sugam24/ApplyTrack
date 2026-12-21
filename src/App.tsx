@@ -62,13 +62,15 @@ const icons: Record<Page, typeof LayoutDashboard> = {
   Privacy: ShieldCheck,
   Settings: SettingsIcon,
 };
+/** Gmail import is turned off: its pages are hidden and nothing contacts Google. The code stays for later. */
+export const GMAIL = false;
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
   ["Track", ["Dashboard", "Applications", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
-  ["Setup", ["Gmail", "Privacy", "Settings"]],
+  ["Setup", GMAIL ? ["Gmail", "Privacy", "Settings"] : ["Settings"]],
 ];
 const interviewStages = ["Interview", "Final interview", "Meeting"];
 type AppInfo = { version: string; platform: string; smoke_test: boolean };
@@ -121,7 +123,7 @@ export default function App() {
   const [viewing, view] = useState<Doc>();
   const [now, tick] = useState(() => new Date());
   const [ready, setReady] = useState(!native);
-  const mail = useGmail(native && ready);
+  const mail = useGmail(GMAIL && native && ready);
   const [busy, setBusy] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [notice, message] = useState("");
@@ -634,7 +636,7 @@ export default function App() {
   const panelAcademic = academics.find((a) => a.id === panel);
   const pairName = ctx.pair === "academic" ? "Academics" : "Professional";
   const status = native
-    ? [mail.label, verified ? "Backed up " + verified.slice(0, 10) : "Backup runs daily"].join(" · ")
+    ? [...(GMAIL ? [mail.label] : []), verified ? "Backed up " + verified.slice(0, 10) : "Backup runs daily"].join(" · ")
     : "Practice mode · records disappear when you reload";
   const heads: Record<Page, { sub?: string; switcher?: "both" | "pair" }> = {
     Dashboard: { switcher: "both" },
@@ -794,7 +796,7 @@ export default function App() {
                 ) : (
                   <div className="empty">Open the desktop app to keep documents.</div>
                 ))}
-              {page === "Insights" && <Analytics facts={mail.state?.imported ?? []} />}
+              {page === "Insights" && <Analytics facts={mail.state?.imported ?? []} mail={GMAIL} />}
               {page === "Organizations" && <Organizations />}
               {page === "Import & export" && (
                 <Csv
@@ -816,7 +818,7 @@ export default function App() {
                 />
               )}
               {page === "Trash" && <TrashPage />}
-              {page === "Gmail" &&
+              {GMAIL && page === "Gmail" &&
                 (native ? (
                   <Gmail
                     targets={targets}
@@ -830,7 +832,7 @@ export default function App() {
                 ) : (
                   <div className="empty">Gmail is available only in the desktop app.</div>
                 ))}
-              {page === "Privacy" &&
+              {GMAIL && page === "Privacy" &&
                 (native ? (
                   <Privacy onSaved={() => void mail.run("Status")} />
                 ) : (
@@ -849,7 +851,7 @@ export default function App() {
                     localStorage.setItem("large", v ? "yes" : "no");
                   }}
                   version={version}
-                  mail={mail.label}
+                  mail={GMAIL ? mail.label : ""}
                   verified={verified}
                   showIntro={() => {
                     welcome(true);
