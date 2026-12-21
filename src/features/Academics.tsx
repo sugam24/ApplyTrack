@@ -21,6 +21,7 @@ import {
 import LinkFill, { type Fetched } from "./LinkFill";
 import { DeadlineField, When } from "../ui/when";
 import { PapersPage, ProfessorPapers } from "./Papers";
+import { LettersPage, RecordLetters } from "./Letters";
 import { EmailLog } from "./EmailLog";
 import { Approx } from "./Approx";
 import { localDay } from "./deadline";
@@ -213,7 +214,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
     },
   );
   const { sub, kw, group, country, degree } = filters;
-  const [paperView, setPaperView] = useState(preset.sub === "Papers");
+  const [paperView, setPaperView] = useState<"" | "Papers" | "Letters">(preset.sub === "Papers" || preset.sub === "Letters" ? preset.sub : "");
   const setGroup = (v: string) => setFilter("group", v);
   const setCountry = (v: string) => setFilter("country", v);
   const setDegree = (v: string) => setFilter("degree", v);
@@ -249,12 +250,12 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
   const add = () => app.newAcademic(sub);
   const [many, pickMany] = useState(false);
   const switcher = (
-    <Segmented<Sub | "Papers">
+    <Segmented<Sub | "Papers" | "Letters">
       label="Academic records"
-      value={paperView ? "Papers" : sub}
+      value={paperView || sub}
       onChange={(k) => {
-        setPaperView(k === "Papers");
-        if (k !== "Papers") tab(k);
+        setPaperView(k === "Papers" || k === "Letters" ? k : "");
+        if (k !== "Papers" && k !== "Letters") tab(k);
       }}
       options={[
         ...(["PhD", "Scholarship", "Professor"] as Sub[]).map((k) => ({
@@ -263,10 +264,12 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
           count: live.filter((a) => a.kind === k).length,
         })),
         { value: "Papers" as const, label: "Papers", count: app.papers.filter((p) => !app.hidden.has(p.id)).length },
+        { value: "Letters" as const, label: "Letters", count: app.letters.filter((l) => !app.hidden.has(l.id)).length },
       ]}
     />
   );
-  if (paperView) return <PapersPage switcher={switcher} />;
+  if (paperView === "Papers") return <PapersPage switcher={switcher} />;
+  if (paperView === "Letters") return <LettersPage switcher={switcher} />;
   return (
     <>
       <div className="toolbar">
@@ -914,6 +917,7 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
         </>
       )}
       {a.kind === "Professor" && <ProfessorPapers record={a.id} />}
+      <RecordLetters record={a} />
       <EmailLog target={a.id} />
       {related.length > 0 && (
         <>

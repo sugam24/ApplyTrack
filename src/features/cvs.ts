@@ -24,6 +24,13 @@ export function daysSince(added: string, now = new Date()) {
   return Math.max(0, Math.floor((now.getTime() - at) / 86400000));
 }
 
+/** The local calendar day of a "YYYY-MM-DD HH:MM:SS" UTC time. */
+export function localDay(added: string) {
+  const at = new Date(added.replace(" ", "T") + "Z");
+  if (!Number.isFinite(at.getTime())) return added.slice(0, 10);
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+}
+
 /** "today", "yesterday", "12 days ago", "3 months ago". */
 export function ago(added: string, now = new Date()) {
   const d = daysSince(added, now);

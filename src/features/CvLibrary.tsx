@@ -7,7 +7,7 @@ import { Eye, FileText, FolderOpen, History, Plus, Upload } from "lucide-react";
 import { useApp } from "../app/context";
 import { Field, Menu, Modal, Segmented, niceDate } from "../ui/controls";
 import { accept, checkFile, encode, size, type Doc } from "./Vault";
-import { ago, currentOf, daysSince, trackNames, type Cv } from "./cvs";
+import { ago, currentOf, daysSince, localDay, trackNames, type Cv } from "./cvs";
 
 const blank = (): Cv => ({ id: "", name: "", track: "professional", versions: [] });
 
@@ -170,7 +170,7 @@ function Versions({ cv, docs }: { cv: Cv; docs: Doc[] }) {
             <div className="grow">
               <b>{doc?.filename ?? "File removed"}</b> {i === 0 && <span className="pill">current</span>}
               <small className="muted">
-                Added {niceDate(v.added.slice(0, 10))} ({ago(v.added, app.now)})
+                Added {niceDate(localDay(v.added))} ({ago(v.added, app.now)})
                 {doc?.links.length ? ` · sent with ${doc.links.map((id) => app.targets.get(id) ?? "a removed record").join(", ")}` : ""}
               </small>
             </div>
