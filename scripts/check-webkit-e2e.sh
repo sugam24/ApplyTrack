@@ -32,6 +32,7 @@ run flows walk2.js 1846 1006
 run outreach walk3.js 1846 1006
 run cvs walk4.js 1846 1006
 run watch walk5.js 1846 1006
+run letters walk6.js 1846 1006
 for size in "1846 1006" "1280 720" "1000 640"; do run "sizes-${size// /x}" narrow.js $size; done
 echo "screenshots of any failure: $out"
 exit $status

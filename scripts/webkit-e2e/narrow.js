@@ -14,7 +14,7 @@
     const clipped = $$('button, h1, h2').filter(b => !b.classList.contains('chip') && b.offsetParent && b.scrollWidth > b.clientWidth + 2 && getComputedStyle(b).overflow !== 'visible').map(txt).slice(0, 5);
     check(label + ' no clipped buttons', !clipped.length, clipped.join(' / '));
   };
-  for (const p of ['Dashboard', 'Applications', 'Saved links', 'Company watch', 'Templates', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
+  for (const p of ['Dashboard', 'Weekly summary', 'Applications', 'Saved links', 'Company watch', 'Templates', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
     go(p); await sleep(400); await pageCheck(p);
   }
   go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);
@@ -27,6 +27,13 @@
   if (prof) { click(prof); await until(dlg); await sleep(300); await pageCheck('Professor panel with papers'); await escapeAll(); }
   radio('Academic records', 'Papers'); await sleep(300); await pageCheck('Papers');
   click($('#add-record')); await until(dlg); await sleep(200); await pageCheck('Add paper'); await escapeAll();
+  radio('Academic records', 'Letters'); await sleep(300); await pageCheck('Letters');
+  const lr = $('.letterrow button.title');
+  if (lr) { click(lr); await until(dlg); await sleep(300); await pageCheck('Letter form'); await escapeAll(); }
+  radio('Academic records', 'Programs'); await sleep(300);
+  const pr = $('table.records tbody tr');
+  if (pr) { click(pr); const p = await until(dlg); await sleep(300); await pageCheck('Program panel with letters'); const add = btn('Add letter', p); if (add) { click(add); await until(() => dlg() !== p); await sleep(250); await pageCheck('Add letter'); } await escapeAll(); }
+  go('Weekly summary'); await sleep(300); click($$('.toolbar button').find(b => /eminder/.test(txt(b)))); await until(dlg); await sleep(200); await pageCheck('Weekly settings'); await escapeAll();
   go('Company watch'); await sleep(300);
   const cw = $$('[aria-label="Show in company watch"] button');
   for (const b of cw) { click(b); await sleep(250); await pageCheck('Company watch ' + txt(b)); }
