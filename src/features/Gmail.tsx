@@ -118,6 +118,7 @@ export default function Gmail({
   mail,
   privacy,
   targets = new Map(),
+  linkable = targets,
   commit,
   reload,
   add,
@@ -125,6 +126,8 @@ export default function Gmail({
   mail: ReturnType<typeof useGmail>;
   privacy: () => void;
   targets?: Map<string, string>;
+  /** Records a suggestion may link to. Defaults to targets. */
+  linkable?: Map<string, string>;
   commit?: (decision: Choice) => Promise<boolean>;
   reload?: () => Promise<boolean>;
   add?: () => void;
@@ -294,7 +297,7 @@ export default function Gmail({
                 entry={e}
                 run={run}
                 disabled={batch || !!pending}
-                targets={targets}
+                targets={linkable}
                 decide={decide}
                 add={add}
                 checked={selected.includes(e.key)}

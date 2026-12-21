@@ -170,3 +170,35 @@ it("links a TechNova confirmation only after approval, then permits undo", async
     expect.objectContaining({ ...choice, event: "Undo" }),
   );
 });
+
+it("offers only records an import can update in Link to", async () => {
+  const entry = {
+    date: "2026-01-03",
+    key: "drop-reply",
+    review: false,
+    proposal: { event: "Reply", target: "", reason: "No match.", strong: false },
+  };
+  call.mockResolvedValueOnce({ ...connected, allowed: 1, review: 0, entries: [entry], imported: [] });
+  function Review() {
+    const mail = useGmail(true);
+    const targets = new Map([
+      ["role", "J1 · TechNova Solutions · Software Engineer"],
+      ["old", "J2 · Old Corp · Analyst (trash)"],
+      ["drop", "D1 · CV drop · Sample Labs"],
+    ]);
+    return (
+      <Gmail
+        mail={mail}
+        privacy={() => {}}
+        targets={targets}
+        linkable={new Map([["role", targets.get("role")!]])}
+      />
+    );
+  }
+  render(<Review />);
+  fireEvent.click(await screen.findByRole("button", { name: /Link to/ }));
+  await screen.findByText("J1 · TechNova Solutions · Software Engineer");
+  expect(screen.queryByText(/Sample Labs/)).toBeNull();
+  expect(screen.queryByText(/Old Corp/)).toBeNull();
+  expect(screen.getByText("Approve import").closest("button")!.hasAttribute("disabled")).toBe(true);
+});

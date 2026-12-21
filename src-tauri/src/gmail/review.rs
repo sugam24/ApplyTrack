@@ -331,14 +331,18 @@ fn next_status(kind: &str, old: &str, event: &str) -> Option<String> {
             "Job",
             "Rejected",
             "Applied" | "Under review" | "Screening" | "Assessment" | "Interview"
-            | "Final interview",
+            | "Final interview" | "No response",
         ) => "Rejected",
         (
             "PhD",
             "Rejected",
-            "Submitted" | "Under review" | "Interview" | "Waitlisted",
+            "Submitted" | "Under review" | "Interview" | "Waitlisted" | "No response",
         ) => "Rejected",
-        ("Scholarship", "Rejected", "Submitted" | "Under review" | "Shortlisted") => "Rejected",
+        (
+            "Scholarship",
+            "Rejected",
+            "Submitted" | "Under review" | "Shortlisted" | "No response",
+        ) => "Rejected",
         (
             "Professor",
             "Reply",
@@ -733,6 +737,8 @@ mod tests {
         assert_eq!(next_status("PhD", "Rejected", "Confirmation"), None);
         assert_eq!(next_status("Job", "Rejected", "Confirmation"), None);
         assert_eq!(next_status("Job", "Offer", "Rejected"), None);
+        assert_eq!(next_status("Job", "No response", "Rejected").as_deref(), Some("Rejected"));
+        assert_eq!(next_status("PhD", "No response", "Rejected").as_deref(), Some("Rejected"));
         assert_eq!(next_status("Professor", "Not interested", "Reply"), None);
     }
     #[test]

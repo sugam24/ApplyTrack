@@ -15,7 +15,7 @@ use std::{
 use sync::Api;
 use tauri::Manager;
 type Result<T> = std::result::Result<T, &'static str>;
-const DB: &str = "Unlock the encrypted workspace before using Gmail.";
+const DB: &str = "ApplyTrack data is not open. Restart ApplyTrack and try again.";
 const CHANGED: &str = "Sync stopped because your settings changed. Try again.";
 #[derive(Default)]
 pub struct Control {

@@ -201,3 +201,11 @@ Browser checks (real Rust storage through `scripts/ui-bridge.sh` with a throwawa
 Native checks: 41 standard Rust tests passed (including reference numbers surviving upgrade and restore, academic links and notes validation, link opening). 39 jsdom tests and the production build passed.
 
 Not verified: the user's own folder upgrading to format 9 (it happens on their first 1.2.0 launch, with a before-v9 snapshot), the look in the installed WebKitGTK window, `scripts/check-upgrade.sh` against older packages.
+
+## Gmail fixes before hands-on testing (2026-12-21)
+
+- Link to on a suggestion lists only active jobs and academic records. CV drops, trashed jobs and archived records failed with "Missing record" on approve.
+- A rejection email moves a job, PhD or scholarship in "No response" to Rejected, also with automatic apply.
+- Open in Gmail adds `authuser` with the connected address, so it opens the test account instead of the browser's first account.
+
+Native checks: 45 Rust tests (new: Open link, No response rejection), release build and `--smoke-test` in a throwaway HOME. Browser checks: 50 jsdom tests (new: Link to list), production build, WebKitGTK walk-through 70/70 at three sizes. Live Gmail steps are left to the user with the test profile.

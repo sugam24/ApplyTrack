@@ -184,6 +184,13 @@ export default function App() {
       );
     return m;
   }, [records, academics, drops]);
+  /* Records an email can be linked to: Gmail imports update only active jobs and academic records. */
+  const linkable = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const j of records) if (!j.deleted) m.set(j.id, targets.get(j.id)!);
+    for (const a of academics) if (!a.archived) m.set(a.id, targets.get(a.id)!);
+    return m;
+  }, [records, academics, targets]);
   const tracks = useMemo(() => {
     const m = new Map<string, Track>();
     for (const j of records) m.set(j.id, "professional");
@@ -813,6 +820,7 @@ export default function App() {
                 (native ? (
                   <Gmail
                     targets={targets}
+                    linkable={linkable}
                     commit={(decision) => run({ kind: "Mail", decision })}
                     reload={() => run({ kind: "Load" })}
                     add={() => setJobForm({})}

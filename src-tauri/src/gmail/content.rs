@@ -45,6 +45,13 @@ fn read(api: &impl Api, m: &Metadata, policy: &privacy::Policy, once: bool) -> R
     }
     Ok(plain(&v["payload"]).unwrap_or_default())
 }
+// Open the message in the connected account, not whichever account the browser lists first.
+fn gmail_link(email: &str, id: &str) -> String {
+    let mut url = tauri::Url::parse("https://mail.google.com/mail/").unwrap();
+    url.query_pairs_mut().append_pair("authuser", email);
+    url.set_fragment(Some(&format!("all/{id}")));
+    url.into()
+}
 pub(super) fn handle(
     store: &Storage,
     client: &Client,
@@ -80,7 +87,7 @@ fn process<A: Api>(
     }
     if op == "Open" {
         oauth::desktop_opener()
-            .arg(format!("https://mail.google.com/mail/u/0/#all/{id}"))
+            .arg(gmail_link(&s.email, id))
             .spawn()
             .map_err(|_| "Could not open Gmail.")?;
         return with_db(store, summary);
@@ -155,7 +162,7 @@ fn process<A: Api>(
             proposal.strong = false;
         }
         // A historical rejection predating the submission must never update a newer application.
-        let active_job= db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=0 AND applied<>'' AND applied<=? AND status IN ('Applied','Under review','Screening','Assessment','Interview','Final interview'))",rusqlite::params![proposal.target,m.date],|r|r.get::<_,bool>(0)).map_err(|_|DB)?;
+        let active_job= db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=0 AND applied<>'' AND applied<=? AND status IN ('Applied','Under review','Screening','Assessment','Interview','Final interview','No response'))",rusqlite::params![proposal.target,m.date],|r|r.get::<_,bool>(0)).map_err(|_|DB)?;
         let auto = op == "Auto"
             && (proposal.event != "Rejected" || active_job)
             && proposal.strong
@@ -204,6 +211,13 @@ mod tests {
  {"mimeType":"text/plain","body":{"data":"b2s"}}]}}),
             ))
         }
+    }
+    #[test]
+    fn open_link_names_the_connected_account() {
+        assert_eq!(
+            gmail_link("test+jobs@example.test", "18c0ffee"),
+            "https://mail.google.com/mail/?authuser=test%2Bjobs%40example.test#all/18c0ffee"
+        );
     }
     #[test]
     fn unfamiliar_portal_requires_permission_and_protected_items_never_read() {
