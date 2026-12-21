@@ -1,6 +1,9 @@
 mod academic;
 mod desktop;
 mod drops;
+mod fetch;
+mod outreach;
+mod rates;
 mod gmail;
 mod organizer;
 mod privacy;
@@ -87,6 +90,10 @@ fn main() {
             storage::privacy_rules,
             storage::export_csv,
             storage::document_file,
+            storage::templates_file,
+            fetch::fetch_link,
+            rates::exchange_rates,
+            desktop::open_mail,
             desktop::background_mode,
             desktop::export_calendar,
             desktop::export_text,

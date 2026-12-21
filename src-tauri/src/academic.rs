@@ -17,6 +17,11 @@ fn schema() -> &'static BTreeMap<String, Schema> {
     })
 }
 
+/// The statuses a record type may have, or None for an unknown type.
+pub fn stages(kind: &str) -> Option<&'static Vec<String>> {
+    schema().get(kind).map(|s| &s.stages)
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub id: String,
@@ -66,6 +71,32 @@ pub struct Recommender {
     reminder: String,
 }
 
+/// A deadline: a date, or a date with a time and the IANA time zone it was
+/// given in, written "2026-12-15 23:59 America/New_York".
+pub fn when(value: &str) -> Result<()> {
+    let mut parts = value.split(' ');
+    let (Some(day), time, zone, None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return Err("Invalid date".into());
+    };
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")?;
+    match (time, zone) {
+        (None, None) => Ok(()),
+        (Some(t), Some(z)) => {
+            chrono::NaiveTime::parse_from_str(t, "%H:%M")?;
+            if z.is_empty()
+                || z.contains("..")
+                || z.starts_with('/')
+                || !z.chars().all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
+                || !std::path::Path::new("/usr/share/zoneinfo").join(z).is_file()
+            {
+                return Err("Unknown time zone".into());
+            }
+            Ok(())
+        }
+        _ => Err("Invalid deadline".into()),
+    }
+}
+
 fn date(value: &str) -> Result<()> {
     if !value.is_empty() {
         chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")?;
@@ -111,12 +142,12 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
                 return Err("Invalid URL".into());
             }
         }
-        if key.ends_with("deadline")
-            || matches!(
-                key.as_str(),
-                "Next follow-up" | "Opening date" | "Submitted on" | "Deadline" | "Expected result"
-            )
-        {
+        if key.ends_with("deadline") || matches!(key.as_str(), "Deadline" | "Apply by" | "Contact by") {
+            when(value)?
+        } else if matches!(
+            key.as_str(),
+            "Next follow-up" | "Opening date" | "Submitted on" | "Expected result"
+        ) {
             date(value)?
         }
     }

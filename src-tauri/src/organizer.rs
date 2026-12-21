@@ -23,6 +23,15 @@ pub struct Plan {
     /// list, which then starts from United States and Germany.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub countries: Option<Vec<String>>,
+    /// Home currency for converted fees, an ISO code such as NPR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// The default document checklist for new programs, once edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checklist: Option<Vec<String>>,
+    /// The person's own values for email placeholders, such as my_name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholders: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,6 +100,28 @@ impl Plan {
                 })
             {
                 return Err("Invalid country list".into());
+            }
+        }
+        if let Some(code) = &self.currency {
+            if code.len() != 3 || !code.chars().all(|c| c.is_ascii_uppercase()) {
+                return Err("Invalid currency".into());
+            }
+        }
+        if let Some(items) = &self.checklist {
+            if items.len() > 100 || items.iter().any(|i| i.trim().is_empty() || i.len() > 200) {
+                return Err("Invalid checklist".into());
+            }
+        }
+        if let Some(values) = &self.placeholders {
+            if values.len() > 100
+                || values.iter().any(|(k, v)| {
+                    k.is_empty()
+                        || k.len() > 40
+                        || !k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                        || v.len() > 2000
+                })
+            {
+                return Err("Invalid placeholder".into());
             }
         }
         if self

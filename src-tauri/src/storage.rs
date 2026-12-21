@@ -3,6 +3,7 @@ const FILES: &str = include_str!("../migrations/008.sql");
 const SERIALS: &str = include_str!("../migrations/009.sql");
 const DROPS: &str = include_str!("../migrations/010.sql");
 const COUNTRY: &str = include_str!("../migrations/011.sql");
+const OUTREACH: &str = include_str!("../migrations/012.sql");
 use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
@@ -10,6 +11,7 @@ const PRIVACY: &str = include_str!("../migrations/005.sql");
 use crate::organizer;
 const ORGANIZER: &str = include_str!("../migrations/004.sql");
 use crate::academic;
+use crate::outreach;
 const ACADEMICS: &str = include_str!("../migrations/003.sql");
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -93,8 +95,11 @@ fn save(tx: &Connection, id: Option<String>, draft: Draft) -> Result<String> {
             }
             organizer::link(tx, digest.to_owned(), vec![id.clone()], false)?;
         }
-        if matches!(field.as_str(), "deadline" | "followUp") {
+        if field == "followUp" {
             chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")?;
+        }
+        if field == "deadline" {
+            academic::when(&value)?;
         }
         if matches!(field.as_str(), "url" | "website")
             && !matches!(tauri::Url::parse(&value)?.scheme(), "http" | "https")
@@ -137,7 +142,7 @@ fn save_with(
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 /// The storage format this build writes.
-const CURRENT: i64 = 11;
+const CURRENT: i64 = 12;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -176,6 +181,38 @@ pub enum Action {
     /// The person's own list of countries for country pickers.
     Countries {
         list: Vec<String>,
+    },
+    /// Home currency, default program checklist and placeholder values.
+    Preferences {
+        #[serde(default)]
+        currency: Option<String>,
+        #[serde(default)]
+        checklist: Option<Vec<String>>,
+        #[serde(default)]
+        placeholders: Option<BTreeMap<String, String>>,
+    },
+    Category {
+        category: outreach::Category,
+    },
+    Template {
+        template: outreach::Template,
+    },
+    /// Deletes a template, or a category with its templates, after the page's undo time.
+    Unshelve {
+        id: String,
+    },
+    TemplatesText {
+        text: String,
+    },
+    /// The person confirmed they sent an email.
+    Sent {
+        sent: outreach::Sent,
+    },
+    Keep {
+        link: outreach::SavedLink,
+    },
+    Unkeep {
+        id: String,
     },
     Document {
         filename: String,
@@ -264,6 +301,8 @@ pub struct Store {
     pub(crate) files: PathBuf,
     /// The visible master folder, when records live in one.
     root: Option<PathBuf>,
+    /// Where the records database lives; also holds the exchange rate cache.
+    pub(crate) data: PathBuf,
     key: String,
     _lock: File,
 }
@@ -349,7 +388,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -421,6 +460,17 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             "SELECT id,company,dropped,status,cv,url,website,interest,contact,notes,deleted FROM cv_drops ORDER BY rowid",
             "INSERT INTO cv_drops VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         ));
+    }
+    if version(&tx)? >= 12 {
+        tx.execute_batch("DELETE FROM emails; DELETE FROM saved_links; DELETE FROM templates; DELETE FROM template_categories;")?;
+        if version(from)? >= 12 {
+            tables.extend([
+                ("SELECT id,track,name,position FROM template_categories ORDER BY rowid", "INSERT INTO template_categories VALUES(?,?,?,?)"),
+                ("SELECT id,category,name,subject,body,follow_up,position FROM templates ORDER BY rowid", "INSERT INTO templates VALUES(?,?,?,?,?,?,?)"),
+                ("SELECT id,target,sent,recipient,template,subject,body FROM emails ORDER BY rowid", "INSERT INTO emails VALUES(?,?,?,?,?,?,?)"),
+                ("SELECT id,kind,url,note,apply_by,added,record FROM saved_links ORDER BY rowid", "INSERT INTO saved_links VALUES(?,?,?,?,?,?,?)"),
+            ]);
+        }
     }
     if version(from)? >= 4 {
         tables.extend([
@@ -517,6 +567,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 11 {
             archive.execute_batch(COUNTRY)?;
+        }
+        if version(db)? >= 12 {
+            archive.execute_batch(OUTREACH)?;
         }
         replace(db, &mut archive)?;
     }
@@ -680,6 +733,7 @@ impl Store {
             tx.execute_batch(SERIALS)?;
             tx.execute_batch(DROPS)?;
             tx.execute_batch(COUNTRY)?;
+            tx.execute_batch(OUTREACH)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
@@ -721,7 +775,10 @@ impl Store {
             if version(&tx)? == 9 {
                 tx.execute_batch(DROPS)?;
             }
-            tx.execute_batch(COUNTRY)?;
+            if version(&tx)? == 10 {
+                tx.execute_batch(COUNTRY)?;
+            }
+            tx.execute_batch(OUTREACH)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -730,6 +787,7 @@ impl Store {
             dir,
             files: layout.files,
             root: layout.root,
+            data: layout.data,
             key,
             _lock: lock,
         };
@@ -818,6 +876,7 @@ impl Store {
                     return Err("Only records in the trash or archive can be deleted".into());
                 }
                 tx.execute("DELETE FROM document_links WHERE target=?", [&id])?;
+                outreach::forget(&tx, &id)?;
                 let mut plan = organizer::plan(&tx)?;
                 plan.tasks.retain(|t| t.target != id);
                 plan.save(&tx)?;
@@ -845,6 +904,48 @@ impl Store {
                 let mut plan = organizer::plan(&tx)?;
                 plan.settings(rules, enabled);
                 plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Preferences { currency, checklist, placeholders } => {
+                let mut plan = organizer::plan(&tx)?;
+                if currency.is_some() {
+                    plan.currency = currency;
+                }
+                if checklist.is_some() {
+                    plan.checklist = checklist;
+                }
+                if placeholders.is_some() {
+                    plan.placeholders = placeholders;
+                }
+                plan.save(&tx)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Category { category } => {
+                outreach::save_category(&tx, category)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Template { template } => {
+                outreach::save_template(&tx, template)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unshelve { id } => {
+                outreach::delete(&tx, &id)?;
+                return Ok(tx.commit()?);
+            }
+            Action::TemplatesText { text } => {
+                outreach::import(&tx, &text)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Sent { sent } => {
+                outreach::sent(&tx, sent)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Keep { link } => {
+                outreach::save_link(&tx, link)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unkeep { id } => {
+                outreach::delete_link(&tx, &id)?;
                 return Ok(tx.commit()?);
             }
             Action::Countries { list } => {
@@ -1201,6 +1302,83 @@ fn file_action(store: &Store, digest: Option<String>, action: &str) -> Result<St
     }
 }
 
+impl Store {
+    /// Keeps a readable copy of every template in the ApplyTrack folder, so a
+    /// copy of that folder carries the templates too. Only the master folder.
+    fn template_copy(&self) -> Result<()> {
+        let Some(root) = &self.root else { return Ok(()) };
+        let all = outreach::list(&self.db)?;
+        let path = root.join("Templates").join("ApplyTrack templates.txt");
+        if all.categories.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let text = outreach::to_text(&all);
+        if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+            return Ok(());
+        }
+        fs::create_dir_all(root.join("Templates"))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(root.join("Templates"))?;
+        std::io::Write::write_all(&mut tmp, text.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&path)?;
+        Ok(())
+    }
+}
+
+/// Saves every template to a text file, or adds templates from one. The file
+/// windows are Zenity's; the text never leaves this computer.
+#[tauri::command]
+pub async fn templates_file(app: tauri::AppHandle, action: String) -> std::result::Result<String, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || -> std::result::Result<String, String> {
+        let state = app.state::<Storage>();
+        let guard = state.0.lock().map_err(|_| OPEN_ERROR)?;
+        let store = guard.as_ref().ok_or(OPEN_ERROR)?;
+        match action.as_str() {
+            "export" => {
+                let text = outreach::to_text(&outreach::list(&store.db).map_err(|_| OPEN_ERROR)?);
+                let path = PathBuf::from(dialog(&[
+                    "--file-selection",
+                    "--save",
+                    "--confirm-overwrite",
+                    "--title=Save templates as a text file",
+                    "--filename=ApplyTrack templates.txt",
+                ]).map_err(|_| "Cancelled")?);
+                (|| -> Result<()> {
+                    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
+                    std::io::Write::write_all(&mut file, text.as_bytes())?;
+                    file.as_file().sync_all()?;
+                    file.persist(&path)?;
+                    Ok(())
+                })()
+                .map_err(|_| "The templates could not be saved there. Choose another folder.".to_string())?;
+                Ok(String::new())
+            }
+            "import" => {
+                let path = PathBuf::from(dialog(&[
+                    "--file-selection",
+                    "--title=Add templates from a text file",
+                    "--file-filter=Text files | *.txt",
+                ]).map_err(|_| "Cancelled")?);
+                let meta = fs::metadata(&path).map_err(|_| "The file could not be read.")?;
+                if meta.len() > 2_000_000 {
+                    return Err("That file is too large for templates.".into());
+                }
+                let text = fs::read_to_string(&path).map_err(|_| "The file could not be read as text.")?;
+                store.daily().map_err(|_| "Daily snapshot failed. Check free space before retrying.")?;
+                let tx = store.db.unchecked_transaction().map_err(|_| OPEN_ERROR)?;
+                let added = outreach::import(&tx, &text).map_err(|e| e.to_string())?;
+                tx.commit().map_err(|_| OPEN_ERROR)?;
+                let _ = store.template_copy();
+                Ok(added.to_string())
+            }
+            _ => Err("Unknown action".into()),
+        }
+    })
+    .await
+    .map_err(|_| OPEN_ERROR.to_string())?
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Workspace {
     verified: Option<String>,
@@ -1211,6 +1389,7 @@ pub struct Workspace {
     jobs: Vec<Job>,
     academics: Vec<academic::Record>,
     drops: Vec<drops::CvDrop>,
+    outreach: outreach::Outreach,
 }
 #[tauri::command]
 pub async fn records(
@@ -1309,7 +1488,8 @@ fn dispatch(
             if !matches!(other, Action::Load) {
                 store.change(other).map_err(|err| {
                     let text = err.to_string();
-                    if text.starts_with("Document ") || text.starts_with("Choose ") {
+                    const PLAIN: [&str; 9] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many"];
+                    if PLAIN.iter().any(|p| text.starts_with(p)) {
                         text
                     } else {
                         "Record could not be saved. Check fields, dates and disk space.".into()
@@ -1317,6 +1497,7 @@ fn dispatch(
                 })?;
             }
             let _ = organizer::materialize(&store.db, &store.files);
+            let _ = store.template_copy();
         }
     }
     Ok(Workspace {
@@ -1340,6 +1521,7 @@ fn dispatch(
         jobs: store.jobs().map_err(|_| OPEN_ERROR)?,
         academics: academic::list(&store.db).map_err(|_| OPEN_ERROR)?,
         drops: drops::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        outreach: outreach::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
 }
 
@@ -1964,6 +2146,105 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn format_eleven_upgrades_to_templates_with_a_snapshot() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        {
+            let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+            for m in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL, EVENTS, FILES, SERIALS, DROPS, COUNTRY] {
+                old.execute_batch(m)?;
+            }
+            old.execute_batch("INSERT INTO jobs VALUES('legacy','Example','Engineer','Saved','',0);")?;
+            assert_eq!(version(&old)?, 11);
+        }
+        let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 12);
+        assert_eq!(store.jobs()?.len(), 1);
+        let snapshots = fs::read_dir(dir.path())?
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with("before-v12-"))
+            .count();
+        assert_eq!(snapshots, 1);
+        assert_eq!(outreach::list(&store.db)?, outreach::Outreach::default());
+        Ok(())
+    }
+
+    #[test]
+    fn templates_emails_and_saved_links_are_kept_and_restored() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        store.change(Action::Category { category: outreach::Category { id: String::new(), track: "professional".into(), name: "Data engineer".into(), position: 0 } })?;
+        assert!(store.change(Action::Category { category: outreach::Category { id: String::new(), track: "professional".into(), name: "data engineer".into(), position: 0 } }).is_err());
+        let cat = outreach::list(&store.db)?.categories[0].id.clone();
+        let template = outreach::Template { id: String::new(), category: cat.clone(), name: "Cold email".into(), subject: "{role} at {company}".into(), body: "Dear {first_name},".into(), follow_up: Some(7), position: 0 };
+        store.change(Action::Template { template: template.clone() })?;
+        assert!(store.change(Action::Template { template: outreach::Template { follow_up: Some(0), ..template.clone() } }).is_err());
+        assert!(store.change(Action::Template { template: outreach::Template { category: Uuid::new_v4().to_string(), ..template.clone() } }).is_err());
+        // A job emailed from a template: status, applied date, follow-up and history.
+        store.change(Action::Save { id: None, draft: sample(), uploads: vec![] })?;
+        let job = store.jobs()?[0].id.clone();
+        store.db.execute("UPDATE jobs SET status='Saved', applied='' WHERE id=?", [&job])?;
+        let email = |target: &str| outreach::Email { id: String::new(), target: target.into(), sent: "2026-12-21".into(), recipient: "hiring@example.test".into(), template: "Data engineer › Cold email".into(), subject: "Data Engineer at Example".into(), body: "Dear Alex,".into() };
+        store.change(Action::Sent { sent: outreach::Sent { email: email(&job), status: "Applied".into(), follow_up: "2026-12-28".into() } })?;
+        let j = store.jobs()?.into_iter().find(|j| j.id == job).unwrap();
+        assert_eq!((j.status.as_str(), j.date.as_str()), ("Applied", "2026-12-21"));
+        assert_eq!(j.details["followUp"], "2026-12-28");
+        assert!(j.history[0].contains("Email sent · Data Engineer at Example"));
+        assert!(store.change(Action::Sent { sent: outreach::Sent { email: email(&job), status: "Hired".into(), follow_up: String::new() } }).is_err());
+        // A professor: a Sent row in the contact log and the next follow-up.
+        let prof = academic_record("Professor", "Prof. Example", "Ready", vec![]);
+        let pid = prof.id.clone();
+        store.change(Action::Academic { record: prof })?;
+        store.change(Action::Sent { sent: outreach::Sent { email: email(&pid), status: "Contacted".into(), follow_up: "2027-01-04".into() } })?;
+        let p = academic::list(&store.db)?.into_iter().find(|a| a.id == pid).unwrap();
+        assert_eq!(p.status, "Contacted");
+        assert_eq!(p.body.contacts[0].direction, "Sent");
+        assert_eq!(p.body.fields["Next follow-up"], "2027-01-04");
+        // A program: the follow-up becomes a calendar task.
+        let uni = academic_record("University", "Example University", "Researching", vec![]);
+        let program = academic_record("PhD", "PhD in Data", "Shortlisted", vec![uni.id.clone()]);
+        let prog = program.id.clone();
+        store.change(Action::Academic { record: uni })?;
+        store.change(Action::Academic { record: program })?;
+        store.change(Action::Sent { sent: outreach::Sent { email: email(&prog), status: String::new(), follow_up: "2027-01-10".into() } })?;
+        assert!(organizer::plan(&store.db)?.tasks.iter().any(|t| t.target == prog && t.due == "2027-01-10"));
+        assert_eq!(outreach::list(&store.db)?.emails.len(), 3);
+        // Saved links: https only, an optional apply-by date.
+        store.change(Action::Keep { link: outreach::SavedLink { id: String::new(), kind: "job".into(), url: "https://jobs.example.test/1".into(), note: "Looks good".into(), apply_by: "2027-01-15".into(), added: String::new(), record: String::new() } })?;
+        assert!(store.change(Action::Keep { link: outreach::SavedLink { id: String::new(), kind: "job".into(), url: "file:///etc/passwd".into(), note: String::new(), apply_by: String::new(), added: String::new(), record: String::new() } }).is_err());
+        // Settings: home currency, checklist and placeholder values.
+        store.change(Action::Preferences { currency: Some("NPR".into()), checklist: Some(vec!["CV".into(), "VPD".into()]), placeholders: Some(BTreeMap::from([("my_name".into(), "Synthetic Person".into())])) })?;
+        assert!(store.change(Action::Preferences { currency: Some("npr".into()), checklist: None, placeholders: None }).is_err());
+        assert_eq!(organizer::plan(&store.db)?.currency.as_deref(), Some("NPR"));
+        // Timed deadlines are accepted with a real time zone only.
+        let mut timed = sample();
+        timed.details.insert("deadline".into(), "2027-01-15 23:59 America/New_York".into());
+        store.change(Action::Save { id: None, draft: timed.clone(), uploads: vec![] })?;
+        timed.details.insert("deadline".into(), "2027-01-15 23:59 Mars/Olympus".into());
+        assert!(store.change(Action::Save { id: None, draft: timed, uploads: vec![] }).is_err());
+        // A backup copy keeps all of it.
+        let scratch = tempfile::tempdir()?;
+        let archive = scratch.path().join("copy.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let fresh = tempfile::tempdir()?;
+        let mut other = Store::open(fresh.path().into(), |_| Ok("synthetic-2".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        let copied = outreach::list(&other.db)?;
+        assert_eq!((copied.categories.len(), copied.templates.len(), copied.emails.len(), copied.links.len()), (1, 1, 3, 1));
+        // Deleting a category takes its templates; deleting a record for good forgets its emails.
+        store.change(Action::Unshelve { id: cat })?;
+        assert!(outreach::list(&store.db)?.templates.is_empty());
+        store.change(Action::Trash { id: job.clone(), deleted: true })?;
+        store.change(Action::Purge { id: job })?;
+        assert_eq!(outreach::list(&store.db)?.emails.len(), 2);
+        // Templates come back from their text copy without duplicates.
+        let text = outreach::to_text(&copied);
+        store.change(Action::TemplatesText { text: text.clone() })?;
+        store.change(Action::TemplatesText { text })?;
+        assert_eq!(outreach::list(&store.db)?.templates.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn jobs_keep_a_country_and_the_country_list_is_checked() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
@@ -2283,7 +2564,28 @@ pub(crate) fn bridge_call(
                 serde_json::to_value(crate::gmail::status(state)?).map_err(|e| e.to_string())
             }
             "background_mode" => Ok(serde_json::Value::Bool(false)),
-            "export_calendar" | "export_csv" | "quit" | "open_link" => Ok(serde_json::Value::Null),
+            "fetch_link" => {
+                let url = args["url"].as_str().unwrap_or_default();
+                let kind = args["kind"].as_str().unwrap_or_default();
+                let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+                let found = crate::fetch::read_with(url, kind, today, &|u, _| crate::fetch::fixture(u)).map_err(|e| e.to_string())?;
+                serde_json::to_value(found).map_err(|e| e.to_string())
+            }
+            "exchange_rates" => {
+                let rates = crate::rates::current(root, args["refresh"].as_bool().unwrap_or(false), &|| Ok(crate::rates::FIXTURE.into()))?;
+                serde_json::to_value(rates).map_err(|e| e.to_string())
+            }
+            "templates_file" => {
+                // The file window cannot open here: "import" takes the text directly.
+                let text = args["text"].as_str().unwrap_or_default().to_owned();
+                if args["action"] == "import" {
+                    let w = dispatch(state, home(), Action::TemplatesText { text })?;
+                    let _ = w;
+                    return Ok(serde_json::Value::String("1".into()));
+                }
+                Ok(serde_json::Value::String(String::new()))
+            }
+            "export_calendar" | "export_csv" | "quit" | "open_link" | "open_mail" | "export_text" => Ok(serde_json::Value::Null),
             _ => Err(format!("Unknown command {command}")),
         }
     })())

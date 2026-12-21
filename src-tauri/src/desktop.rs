@@ -276,9 +276,41 @@ pub async fn open_link(url: String) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// A mailto: link with only addresses, subject and body: no attachments,
+/// no other headers. Checked here before the mail app is asked to open it.
+pub fn mail_link(url: &str) -> Option<tauri::Url> {
+    let parsed = tauri::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "mailto" || url.len() > 32_000 {
+        return None;
+    }
+    parsed
+        .query_pairs()
+        .all(|(k, _)| matches!(k.to_ascii_lowercase().as_str(), "subject" | "body" | "cc" | "bcc"))
+        .then_some(parsed)
+}
+
+/// Opens a new email in the person's default mail app. Nothing is sent.
+#[tauri::command]
+pub async fn open_mail(url: String) -> std::result::Result<(), String> {
+    let link = mail_link(&url).ok_or("Only a mailto: link with a subject and body can be opened.")?;
+    let mut child = crate::gmail::desktop_opener()
+        .arg(link.as_str())
+        .spawn()
+        .map_err(|_| "Could not open your mail app.".to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_links_carry_only_subject_and_body() {
+        assert!(mail_link("mailto:prof@example.edu?subject=Hello&body=Dear%20Prof").is_some());
+        assert!(mail_link("mailto:a@example.edu?attach=/etc/passwd").is_none());
+        assert!(mail_link("https://example.com").is_none());
+    }
     #[test]
     fn login_entry_and_calendar_checks() -> Result<()> {
         let dir = tempfile::tempdir()?;

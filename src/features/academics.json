@@ -12,6 +12,7 @@
       "City",
       "Website",
       "Departments",
+      "Apply by",
       "Notes"
     ]
   },
@@ -46,6 +47,7 @@
       "Priority",
       "Funding",
       "Accepting students",
+      "Contact by",
       "Next follow-up",
       "Documents",
       "Notes"
@@ -78,6 +80,7 @@
       "Intake",
       "Program URL",
       "Portal URL",
+      "uni-assist",
       "Application reference",
       "Opening date",
       "Priority deadline",
@@ -85,8 +88,10 @@
       "Submission deadline",
       "Submitted on",
       "Fee",
+      "Semester fee",
       "Fee waiver",
       "Tests",
+      "Language requirements",
       "Funding details",
       "Decision",
       "Notes"
