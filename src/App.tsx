@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Bookmark,
@@ -29,6 +30,8 @@ import Planner, { ReminderSettings, TaskForm, blank, type Op } from "./features/
 import { initial, schedule, dueIds, putTask, removeTask, setMark, type Plan, type Task } from "./features/schedule";
 import Vault, { encode, guessKind, type Doc } from "./features/Vault";
 import Viewer from "./features/Viewer";
+import CvLibrary from "./features/CvLibrary";
+import { noLibrary, type Library } from "./features/cvs";
 import { describe } from "./features/Attach";
 import Privacy, { checkPrivacyBridge } from "./features/Privacy";
 import Gmail, { useGmail } from "./features/Gmail";
@@ -88,6 +91,7 @@ type Workspace = {
   academics: Academic[];
   drops?: CvDrop[];
   outreach?: Outreach;
+  cvs?: Library;
   plan: Plan;
   documents: Doc[];
   folder: string;
@@ -127,6 +131,7 @@ export default function App() {
   const [academics, setAcademics] = useState<Academic[]>([]);
   const [drops, setDrops] = useState<CvDrop[]>([]);
   const [outreach, setOutreach] = useState<Outreach>(noOutreach);
+  const [cvs, setCvs] = useState<Library>(noLibrary);
   const [rates, setRates] = useState<Rates | null>(null);
   const [writing, setWriting] = useState<string[]>([]);
   const [plan, setPlan] = useState<Plan>(initial);
@@ -206,6 +211,7 @@ export default function App() {
       setAcademics(data.academics);
       setDrops(data.drops ?? []);
       setOutreach(data.outreach ?? noOutreach);
+      setCvs(data.cvs ?? noLibrary);
       setReady(true);
       if (["Import", "LocalRestore"].includes(action.kind)) {
         void mail.run("Status");
@@ -226,6 +232,12 @@ export default function App() {
       setPrompting(false);
     }
   }
+  // A message while a window is open shows inside that window, not behind it.
+  const [noticeIn, setNoticeIn] = useState<Element | null>(null);
+  useEffect(() => {
+    const d = notice ? [...document.querySelectorAll("dialog[open]")].pop() : undefined;
+    setNoticeIn(d ? d.querySelector(".modalbody") ?? d : null);
+  }, [notice]);
   useEffect(() => {
     if (!notice || busy) return;
     const t = setTimeout(() => message(""), 9000);
@@ -745,6 +757,7 @@ export default function App() {
     rates,
     home: plan.currency ?? DEFAULT_HOME,
     mine: plan.placeholders ?? {},
+    cvs,
     deleteLater: (id, label, action) => startPurge(id, label, action),
     hidden: new Set(undo?.action ? [undo.id] : []),
   };
@@ -843,7 +856,21 @@ export default function App() {
           <PageHeader title={page === "Trash" ? "Trash & archive" : page} sub={heads[page].sub} switcher={heads[page].switcher} />
           {!native && <p className="practice">Practice mode · records disappear when you reload or close the browser.</p>}
           {prompting && <p role="status" className="toast">Waiting for the file window… it may be behind ApplyTrack.</p>}
-          {notice && !jobForm && !academicForm && !dropForm && !writing.length && (
+          {notice &&
+            noticeIn?.isConnected &&
+            !jobForm &&
+            !academicForm &&
+            !dropForm &&
+            createPortal(
+              <p role="alert" className="callout dialognotice">
+                {notice}
+                <button className="link" onClick={() => message("")}>
+                  Dismiss
+                </button>
+              </p>,
+              noticeIn,
+            )}
+          {notice && !noticeIn?.isConnected && !jobForm && !academicForm && !dropForm && !writing.length && (
             <p role="status" className="toast">
               {notice}
               <button className="link" onClick={() => message("")}>
@@ -910,6 +937,8 @@ export default function App() {
               )}
               {page === "Documents" &&
                 (native ? (
+                  <>
+                  <CvLibrary />
                   <Vault
                     docs={docs}
                     busy={busy}
@@ -921,6 +950,7 @@ export default function App() {
                     track={track}
                     openRecord={openRecord}
                   />
+                  </>
                 ) : (
                   <div className="empty">Open the desktop app to keep documents.</div>
                 ))}

@@ -2,11 +2,11 @@
    with placeholders, a preview with a real record, and your own details. */
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Braces, FolderInput, Mail, Pencil, Plus, Trash2 } from "lucide-react";
+import { Braces, FolderInput, Mail, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useApp } from "../app/context";
 import { Field, Menu, Modal, Select } from "../ui/controls";
 import { academicTag, jobTag } from "./status";
-import { fill, keyOk, personal, placeholders, unfilled, valuesFor, type Category, type Template } from "./mail";
+import { fill, keyOk, personal, personalLabels, personalLinks, placeholders, unfilled, valuesFor, type Category, type Template } from "./mail";
 
 export type Track = "professional" | "academic";
 
@@ -144,6 +144,21 @@ export default function TemplatesPage() {
             })}
           </nav>
           <section className="tpllist" aria-label={current ? current.name + " templates" : "Templates"}>
+            {current && app.native && (
+              <div className="usualcv">
+                <span className="muted">CV usually sent with {current.name}:</span>
+                <Select
+                  label={"Usual CV for " + current.name}
+                  value={app.cvs.defaults[current.id] ?? ""}
+                  disabled={busy}
+                  options={[
+                    { value: "", label: app.cvs.cvs.length ? "None chosen" : "Add CVs on the Documents page" },
+                    ...app.cvs.cvs.filter((c) => c.track === "both" || c.track === track).map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                  onChange={(cv) => void app.run({ kind: "CvDefault", category: current.id, cv })}
+                />
+              </div>
+            )}
             {templates.length ? (
               templates.map((t) => (
                 <article key={t.id} className="tplcard">
@@ -437,39 +452,71 @@ function PersonalDetails({ open, onClose }: { open: boolean; onClose: () => void
   }, [open]);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const keys = rows.map(([k]) => k.trim()).filter(Boolean);
+    const keys = rows.filter(([, v]) => v.trim()).map(([k]) => k.trim());
     if (keys.some((k) => !keyOk(k))) return report("Placeholder names use small letters, digits and _ only, like paper_title.");
     if (new Set(keys).size !== keys.length) return report("Each placeholder name can be used once.");
     const placeholders = Object.fromEntries(rows.filter(([k, v]) => k.trim() && v.trim()).map(([k, v]) => [k.trim(), v.trim()]));
     if (await app.run({ kind: "Preferences", placeholders })) onClose();
   }
-  const labels: Record<string, string> = { my_name: "Your name", my_email: "Your email", my_phone: "Your phone", my_links: "Your links" };
+  const row = (k: string, v: string, i: number) => (
+    <Field key={k} label={personalLabels[k] + " · {" + k + "}"} wide={k === "my_links"}>
+      <input
+        value={v}
+        inputMode={personalLinks.includes(k) ? "url" : undefined}
+        placeholder={
+          k === "my_linkedin"
+            ? "https://linkedin.com/in/…"
+            : k === "my_github"
+              ? "https://github.com/…"
+              : k === "my_orcid"
+                ? "https://orcid.org/0000-…"
+                : k === "my_links"
+                  ? "Empty: your website, LinkedIn and GitHub in one line"
+                  : personalLinks.includes(k)
+                    ? "https://…"
+                    : undefined
+        }
+        onChange={(e) => setRows(rows.map((r, n) => (n === i ? [k, e.target.value] : r)))}
+      />
+    </Field>
+  );
   return (
-    <Modal open={open} onClose={onClose} busy={app.busy} title="Your details for templates" label="Your details">
+    <Modal open={open} onClose={onClose} busy={app.busy} wide title="Your details for templates" label="Your details">
       <form className="recordform" onSubmit={submit}>
         <p className="muted">Filled into every email that uses these placeholders. They stay on this computer.</p>
-        <div className="grid">
-          {rows.map(([k, v], i) =>
-            personal.includes(k) ? (
-              <Field key={k} label={labels[k] + " · {" + k + "}"} wide={k === "my_links"}>
-                <input value={v} onChange={(e) => setRows(rows.map((r, n) => (n === i ? [k, e.target.value] : r)))} />
-              </Field>
-            ) : (
-              <div key={i} className="field wide pair">
-                <input
-                  aria-label="Placeholder name"
-                  value={k}
-                  placeholder="name, e.g. paper_title"
-                  onChange={(e) => setRows(rows.map((r, n) => (n === i ? [e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"), v] : r)))}
-                />
-                <input aria-label={"Value for " + k} value={v} placeholder="value" onChange={(e) => setRows(rows.map((r, n) => (n === i ? [k, e.target.value] : r)))} />
-              </div>
-            ),
-          )}
-        </div>
-        <button type="button" onClick={() => setRows([...rows, ["", ""]])}>
-          <Plus /> Add your own placeholder
-        </button>
+        <section className="formsec">
+          <h3>About you</h3>
+          <div className="grid">{rows.map(([k, v], i) => (personal.includes(k) && !personalLinks.includes(k) && k !== "my_links" ? row(k, v, i) : null))}</div>
+        </section>
+        <section className="formsec">
+          <h3>Links</h3>
+          <div className="grid">{rows.map(([k, v], i) => (personalLinks.includes(k) || k === "my_links" ? row(k, v, i) : null))}</div>
+        </section>
+        <section className="formsec">
+          <h3>Your own</h3>
+          <p className="muted small">Any other link or detail, such as a paper or a second portfolio. Each becomes a placeholder.</p>
+          <div className="grid">
+            {rows.map(([k, v], i) =>
+              personal.includes(k) ? null : (
+                <div key={i} className="field wide pair">
+                  <input
+                    aria-label="Placeholder name"
+                    value={k}
+                    placeholder="name, e.g. my_kaggle"
+                    onChange={(e) => setRows(rows.map((r, n) => (n === i ? [e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"), v] : r)))}
+                  />
+                  <input aria-label={"Value for " + k} value={v} placeholder="value" onChange={(e) => setRows(rows.map((r, n) => (n === i ? [k, e.target.value] : r)))} />
+                  <button type="button" className="icon ghost" aria-label={"Remove " + (k || "this row")} onClick={() => setRows(rows.filter((_, n) => n !== i))}>
+                    <X />
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+          <button type="button" onClick={() => setRows([...rows, ["my_", ""]])}>
+            <Plus /> Add a link or detail
+          </button>
+        </section>
         {problem && <p role="alert" className="callout danger">{problem}</p>}
         <footer className="formfoot">
           <button type="button" onClick={onClose}>

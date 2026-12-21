@@ -1,9 +1,10 @@
 /* Emails logged as sent for one record, newest first. */
 import { useApp } from "../app/context";
 import { niceDate } from "../ui/controls";
+import { versionLabel } from "./cvs";
 
 export function EmailLog({ target }: { target: string }) {
-  const { outreach } = useApp();
+  const { outreach, docs, view, cvs } = useApp();
   const emails = outreach.emails.filter((e) => e.target === target);
   if (!emails.length) return null;
   return (
@@ -22,6 +23,22 @@ export function EmailLog({ target }: { target: string }) {
                 </small>
               </summary>
               <p className="prose">{e.body}</p>
+              {e.cv && (() => {
+                const doc = docs.find((d) => d.digest === e.cv);
+                return (
+                  <p className="small">
+                    CV attached:{" "}
+                    {doc ? (
+                      <button className="link" onClick={() => view(doc)}>
+                        {doc.filename}
+                      </button>
+                    ) : (
+                      "a file no longer in ApplyTrack"
+                    )}
+                    {versionLabel(cvs, e.cv) && <span className="muted"> · {versionLabel(cvs, e.cv)}</span>}
+                  </p>
+                );
+              })()}
             </details>
           </li>
         ))}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Eye, Paperclip, X } from "lucide-react";
 import { accept, checkFile, size, type Doc } from "./Vault";
 import { Select } from "../ui/controls";
+import { versionLabel, versionOf, type Library } from "./cvs";
 
 /** What a CV or cover letter field holds while the job form is open. */
 export type Choice =
@@ -46,6 +47,7 @@ export default function Attach({
   native,
   onChange,
   view,
+  library,
 }: {
   field: string;
   label: string;
@@ -56,6 +58,8 @@ export default function Attach({
   native: boolean;
   onChange: (choice: Choice) => void;
   view: (doc: Doc) => void;
+  /** Your CVs: their current files come first, labelled with the CV's name. */
+  library?: Library;
 }) {
   const [choice, set] = useState<Choice>(() => parseChoice(initial));
   const [problem, report] = useState("");
@@ -64,10 +68,11 @@ export default function Attach({
     onChange(next);
   };
   // Same type first, then everything else, newest first.
-  const options = [
-    ...docs.filter((d) => d.category === category),
-    ...docs.filter((d) => d.category !== category),
-  ];
+  const rank = (d: Doc) => {
+    const v = library && versionOf(library, d.digest);
+    return v ? (v.current ? 0 : 1) : d.category === category ? 2 : 3;
+  };
+  const options = [...docs].sort((a, b) => rank(a) - rank(b));
   const current =
     choice.mode === "doc"
       ? docs.find((d) => d.digest === choice.digest)
@@ -159,11 +164,14 @@ export default function Attach({
                     value: "",
                     label: choice.mode === "file" ? "New file below" : "No file chosen",
                   },
-                  ...options.map((d) => ({
-                    value: d.digest,
-                    label: d.filename,
-                    hint: d.category + " · added " + d.created.slice(0, 10),
-                  })),
+                  ...options.map((d) => {
+                    const mine = library ? versionLabel(library, d.digest) : "";
+                    return {
+                      value: d.digest,
+                      label: mine || d.filename,
+                      hint: mine ? d.filename : d.category + " · added " + d.created.slice(0, 10),
+                    };
+                  }),
                 ]}
               />
             )}

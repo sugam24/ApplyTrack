@@ -21,6 +21,8 @@ export type Email = {
   template: string;
   subject: string;
   body: string;
+  /** Checksum of the CV file sent with it, or empty. */
+  cv?: string;
 };
 export type SavedLink = {
   id: string;
@@ -50,10 +52,45 @@ export const placeholders: { key: string; label: string; from: string }[] = [
   { key: "my_name", label: "Your name", from: "Your details" },
   { key: "my_email", label: "Your email", from: "Your details" },
   { key: "my_phone", label: "Your phone", from: "Your details" },
-  { key: "my_links", label: "Your links", from: "Your details (LinkedIn, GitHub, website)" },
+  { key: "my_city", label: "Your city", from: "Your details" },
+  { key: "my_website", label: "Your website", from: "Your details" },
+  { key: "my_linkedin", label: "Your LinkedIn", from: "Your details" },
+  { key: "my_github", label: "Your GitHub", from: "Your details" },
+  { key: "my_scholar", label: "Your Google Scholar", from: "Your details" },
+  { key: "my_orcid", label: "Your ORCID", from: "Your details" },
+  { key: "my_portfolio", label: "Your portfolio", from: "Your details" },
+  { key: "my_links", label: "Your links", from: "Your details, or your website, LinkedIn and GitHub in one line" },
 ];
 /** Values the person types once on the Templates page. */
-export const personal = ["my_name", "my_email", "my_phone", "my_links"];
+export const personal = [
+  "my_name",
+  "my_email",
+  "my_phone",
+  "my_city",
+  "my_website",
+  "my_linkedin",
+  "my_github",
+  "my_scholar",
+  "my_orcid",
+  "my_portfolio",
+  "my_links",
+];
+/** Labels for the details form. */
+export const personalLabels: Record<string, string> = {
+  my_name: "Your name",
+  my_email: "Your email",
+  my_phone: "Your phone",
+  my_city: "City and country",
+  my_website: "Website",
+  my_linkedin: "LinkedIn",
+  my_github: "GitHub",
+  my_scholar: "Google Scholar",
+  my_orcid: "ORCID",
+  my_portfolio: "Portfolio",
+  my_links: "Links line (optional)",
+};
+/** The details that are web addresses. */
+export const personalLinks = ["my_website", "my_linkedin", "my_github", "my_scholar", "my_orcid", "my_portfolio"];
 
 const TOKEN = /\{([a-z][a-z0-9_]{0,39})\}/g;
 export const keyOk = (k: string) => /^[a-z][a-z0-9_]{0,39}$/.test(k);
@@ -89,6 +126,9 @@ export type Context = { academics: Academic[]; mine: Record<string, string> };
 /** Values for one record: a job, professor, program, scholarship or university. */
 export function valuesFor(record: Job | Academic | undefined, ctx: Context): Record<string, string> {
   const values: Record<string, string> = { ...ctx.mine };
+  // {my_links} falls back to the links typed one by one, in one line.
+  if (!values.my_links?.trim())
+    values.my_links = personalLinks.map((k) => values[k]?.trim()).filter(Boolean).join(" · ");
   if (!record) return values;
   const byId = new Map(ctx.academics.map((a) => [a.id, a]));
   if ("company" in record) {

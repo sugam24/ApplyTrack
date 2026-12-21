@@ -61,6 +61,7 @@ import {
 import { blank } from "./Planner";
 import LinkFill, { type Fetched } from "./LinkFill";
 import { DeadlineField, When } from "../ui/when";
+import { versionLabel } from "./cvs";
 import { EmailLog } from "./EmailLog";
 import { Approx } from "./Approx";
 import type { SavedLink } from "./mail";
@@ -514,7 +515,10 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
         <li>
           <span className="k">CV</span>
           {cv ? (
-            <button className="link" onClick={() => app.view(cv)}>{cv.filename}</button>
+            <span>
+              <button className="link" onClick={() => app.view(cv)}>{cv.filename}</button>
+              {versionLabel(app.cvs, cv.digest) && <small className="muted"> · {versionLabel(app.cvs, cv.digest)}</small>}
+            </span>
           ) : d.cv ? (
             describe(d.cv, docs)
           ) : (
@@ -869,6 +873,7 @@ export function JobForm({
               initial={job?.details.cv}
               allowText={false}
               view={app.view}
+              library={app.cvs}
               onChange={(c) => (files.current.cv = c)}
             />
             <Attach

@@ -9,6 +9,7 @@ import type { Doc } from "../features/Vault";
 import type { Op } from "../features/Planner";
 import type { CvDrop } from "../features/Drops";
 import type { Outreach, SavedLink } from "../features/mail";
+import type { Library } from "../features/cvs";
 import type { Rates } from "../features/money";
 import {
   groupOf,
@@ -98,6 +99,8 @@ export type Ctx = {
   background?: { on: boolean; set: (on: boolean) => Promise<void> };
   /** Email templates, the emails logged as sent, and saved links. */
   outreach: Outreach;
+  /** The person's general CVs and their versions. */
+  cvs: Library;
   /** Opens "Write email" for one record, or for several one after another. */
   writeEmail: (ids: string[]) => void;
   /** Opens the job or program form with a link to read, optionally from a saved link. */

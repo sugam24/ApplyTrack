@@ -205,6 +205,11 @@ pub enum Action {
     /// Adds or renames one of the person's general CVs.
     Cv {
         cv: crate::cvs::Cv,
+        /// The first file, when adding a CV together with it.
+        #[serde(default)]
+        filename: Option<String>,
+        #[serde(default)]
+        encoded: Option<String>,
     },
     /// A new file for a CV: it becomes the current version, older ones stay.
     CvFile {
@@ -982,8 +987,11 @@ impl Store {
                 outreach::delete(&tx, &id)?;
                 return Ok(tx.commit()?);
             }
-            Action::Cv { cv } => {
-                crate::cvs::save(&tx, cv)?;
+            Action::Cv { cv, filename, encoded } => {
+                let id = crate::cvs::save(&tx, cv)?;
+                if let (Some(filename), Some(encoded)) = (filename, encoded) {
+                    crate::cvs::replace(&tx, &id, filename, encoded)?;
+                }
                 return Ok(tx.commit()?);
             }
             Action::CvFile { id, filename, encoded } => {
@@ -1561,7 +1569,7 @@ fn dispatch(
             if !matches!(other, Action::Load) {
                 store.change(other).map_err(|err| {
                     let text = err.to_string();
-                    const PLAIN: [&str; 9] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many"];
+                    const PLAIN: [&str; 15] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack"];
                     if PLAIN.iter().any(|p| text.starts_with(p)) {
                         text
                     } else {
@@ -2270,10 +2278,11 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
         let cv = |name: &str| crate::cvs::Cv { id: String::new(), name: name.into(), track: "professional".into(), position: 0, versions: vec![] };
-        store.change(Action::Cv { cv: cv("Data engineering") })?;
-        store.change(Action::Cv { cv: cv("AI/ML") })?;
-        assert!(store.change(Action::Cv { cv: cv("data ENGINEERING") }).is_err());
-        assert!(store.change(Action::Cv { cv: crate::cvs::Cv { track: "other".into(), ..cv("Research") } }).is_err());
+        store.change(Action::Cv { cv: cv("Data engineering"), filename: None, encoded: None })?;
+        store.change(Action::Cv { cv: cv("AI/ML"), filename: Some("AI CV.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic ai")) })?;
+        assert_eq!(crate::cvs::list(&store.db)?.cvs[1].versions.len(), 1);
+        assert!(store.change(Action::Cv { cv: cv("data ENGINEERING"), filename: None, encoded: None }).is_err());
+        assert!(store.change(Action::Cv { cv: crate::cvs::Cv { track: "other".into(), ..cv("Research") }, filename: None, encoded: None }).is_err());
         let id = crate::cvs::list(&store.db)?.cvs[0].id.clone();
         let file = |text: &str, name: &str| Action::CvFile { id: id.clone(), filename: name.into(), encoded: BASE64_STANDARD.encode(text) };
         store.change(file("%PDF synthetic v1", "Data engineering CV.pdf"))?;
@@ -2287,7 +2296,7 @@ mod tests {
         let (v2, v1) = (versions[0].digest.clone(), versions[1].digest.clone());
         // Both files are ordinary documents of type CV.
         let docs = organizer::documents(&store.db, Path::new("/nonexistent"))?;
-        assert_eq!(docs.iter().filter(|d| d.category == "CV").count(), 2);
+        assert_eq!(docs.iter().filter(|d| d.category == "CV").count(), 3);
         store.change(Action::CvCurrent { id: id.clone(), digest: v1.clone() })?;
         assert_eq!(crate::cvs::list(&store.db)?.cvs[0].versions[0].digest, v1);
         // An email logs the exact file sent; the job keeps it as its CV.
@@ -2316,7 +2325,7 @@ mod tests {
         store.change(Action::Uncv { id: id.clone() })?;
         assert_eq!(crate::cvs::list(&store.db)?.cvs.len(), 1);
         assert!(crate::cvs::list(&store.db)?.defaults.is_empty());
-        assert_eq!(organizer::documents(&store.db, Path::new("/nonexistent"))?.iter().filter(|d| d.category == "CV").count(), 2);
+        assert_eq!(organizer::documents(&store.db, Path::new("/nonexistent"))?.iter().filter(|d| d.category == "CV").count(), 3);
         assert!(store.change(Action::Uncv { id }).is_err());
         Ok(())
     }

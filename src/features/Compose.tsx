@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Copy, FolderOpen, Mail, Send } from "lucide-react";
+import { choices as cvChoices, versionLabel } from "./cvs";
 import { useApp } from "../app/context";
 import { DateField, Field, Modal, Select, todayIso } from "../ui/controls";
 import { shift } from "./schedule";
@@ -103,8 +104,23 @@ function Writer({
   const [note, setNote] = useState("");
   const [status, setStatus] = useState(nextStatus(record));
   const [follow, setFollow] = useState("");
-  const [cv, setCv] = useState("");
-  const cvs = app.docs.filter((d) => d.category === "CV").sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
+  // Your CVs (current versions) first, then any other CV file.
+  const mineCvs = cvChoices(app.cvs, app.docs, track);
+  const cvs = [
+    ...mineCvs.map((c) => ({ value: c.digest, label: c.label, hint: c.hint })),
+    ...app.docs
+      .filter((d) => d.category === "CV" && !mineCvs.some((c) => c.digest === d.digest))
+      .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""))
+      .map((d) => ({ value: d.digest, label: versionLabel(app.cvs, d.digest) || d.filename, hint: versionLabel(app.cvs, d.digest) ? d.filename : "added " + d.created.slice(0, 10) })),
+  ];
+  const usual = (cat: string) => {
+    const lib = app.cvs.cvs.find((c) => c.id === app.cvs.defaults[cat]);
+    return lib?.versions[0]?.digest ?? mineCvs[0]?.digest ?? "";
+  };
+  const [cv, setCv] = useState(() => usual(category));
+  useEffect(() => {
+    setCv(usual(category));
+  }, [category]);
   useEffect(() => {
     if (!templates.some((t) => t.id === templateId)) setTemplateId(templates[0]?.id ?? "");
   }, [category]);
@@ -164,6 +180,7 @@ function Writer({
           template: template ? (category ? category.name + " › " : "") + template.name : "Written by hand",
           subject,
           body,
+          cv,
         },
         status,
         follow_up: follow,
@@ -195,6 +212,11 @@ function Writer({
               searchable={false}
             />
           </Field>
+          {cvs.length > 0 && (
+            <Field label="CV you attached" hint="Kept with the record, so you can open the exact file later">
+              <Select value={cv} options={[{ value: "", label: "No CV" }, ...cvs]} onChange={setCv} />
+            </Field>
+          )}
           <Field label="Follow up on" hint="Shows in your calendar">
             <DateField value={follow} onChange={setFollow} placeholder="No follow-up" />
           </Field>
@@ -310,18 +332,19 @@ function Writer({
           <>
             <Select
               label="CV to attach"
-              value={cv || cvs[0].digest}
-              options={cvs.map((d) => ({ value: d.digest, label: d.filename }))}
+              value={cv}
+              placeholder="No CV"
+              options={[{ value: "", label: "No CV" }, ...cvs]}
               onChange={setCv}
             />
-            <button
-              type="button"
-              onClick={() =>
-                invoke("document_file", { digest: cv || cvs[0].digest, action: "reveal" }).catch((e) => setNote(String(e)))
-              }
-            >
-              <FolderOpen /> Show CV in folder
-            </button>
+            {cv && (
+              <button
+                type="button"
+                onClick={() => invoke("document_file", { digest: cv, action: "reveal" }).catch((e) => setNote(String(e)))}
+              >
+                <FolderOpen /> Show CV in folder
+              </button>
+            )}
           </>
         )}
         <button type="button" onClick={() => void copyText(body).then((ok) => setNote(ok ? "Message copied." : "Copy failed."))}>

@@ -29,6 +29,8 @@
   await pageCheck('Templates with a category');
   click(btn('Add template')); await until(dlg); await sleep(200); await pageCheck('Add template'); await escapeAll();
   click(btn('Your details')); await until(dlg); await sleep(200); await pageCheck('Your details'); await escapeAll();
+  go('Documents'); await sleep(300);
+  click(btn('Add a CV')); await until(dlg); await sleep(200); await pageCheck('Add a CV'); await escapeAll();
   go('Saved links'); await sleep(300);
   click(btn('Save a link')); await until(dlg); await sleep(200); await pageCheck('Save a link'); await escapeAll();
   go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);
