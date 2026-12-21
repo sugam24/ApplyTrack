@@ -100,6 +100,16 @@ All screenshots use made-up sample records.
 
 ![Company watch with new roles from watched companies and their actions](docs/images/company-watch.png)
 
+**Letters**: every statement of purpose and motivation letter, per program, with the version you submitted.
+
+![Letters tab with each letter's program, university, status and word count](docs/images/letters.png)
+
+![Letter form with word count against the limit and every earlier version](docs/images/letter-form.png)
+
+**Weekly summary**: what you sent in the last 7 days, what is due in the next 7 and who to follow up with.
+
+![Weekly summary with Sent, Replies and changes, Coming up and Follow up](docs/images/weekly.png)
+
 **Paper reviews**: the papers you read for each professor, with your notes.
 
 ![Papers list with reading status, rating and the professors each paper belongs to](docs/images/papers.png)
@@ -124,8 +134,10 @@ All screenshots use made-up sample records.
 
 The sidebar has these pages:
 
-- **Dashboard**: today's tasks, upcoming deadlines and records waiting for a reply.
-- **Applications**: switch between **Academics** (Programs, Scholarships, Professors, Papers) and **Professional** (Jobs, CV drops).
+- **Dashboard**: today's tasks, this week at a glance, upcoming deadlines and records waiting for a reply.
+- **Weekly summary**: what you sent in the last 7 days, replies and status changes, what is due in the next 7 days and who to follow up with (follow-up dates, and applications with no reply for 14 days or more). Each line opens its record. Save it as a text file or PDF, add the follow-ups to the calendar, and turn on a weekly desktop reminder (Sunday 18:00 by default).
+- **Applications**: switch between **Academics** (Programs, Scholarships, Professors, Papers, Letters) and **Professional** (Jobs, CV drops).
+  - Each program, scholarship, university and professor has **Letters**: statement of purpose, motivation letter, personal statement, research proposal, cover letter or your own kind, as text, a file or both. Every version is kept, with a word count against an optional limit. **Mark as submitted** remembers which version went with the application; **Start from another letter** copies another university's letter as a draft.
   - Each record gets a permanent tag: J for jobs, A for academic records, D for CV drops.
   - Rows show how long ago you applied, such as "2 wk ago".
   - Use **CV drops** for CVs left with companies that have no opening. **Drop again** keeps every earlier drop and the CV you sent each time.

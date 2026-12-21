@@ -60,6 +60,15 @@ Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, int
 
 Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
 
+## Storage format 15: letters and their versions (1.9.0)
+
+Migration 015 adds two tables and changes no existing row:
+
+- `letters(id, record, kind, status, word_limit, added, position)`: one letter of a kind (Statement of purpose, Motivation letter… or the person's own name, 1–80 characters) for an academic record. `status` is `draft` or `final`; `word_limit` is 0 (none) to 100000. A record has at most one letter of each kind, ignoring case (checked in Rust).
+- `letter_versions(id, letter, file, text, added, submitted, note)`: every version of a letter; the newest `added` is the current one. `file` is empty or the checksum of a document in `documents` (category "Statement of purpose", "Proposal", "Cover letter" or "Letter"), also linked to the record in `document_links`. `text` is at most 200000 characters. `submitted` is empty or the `YYYY-MM-DD` the version went with the application; a submitted version is never changed: new text or a new file then inserts a new version. `note` says where a copy came from.
+
+Versions are deleted with their letter (`ON DELETE CASCADE`), which happens only after the person confirms and the Undo time has passed; the files stay in Documents. Backups and restores copy both tables when both copies are format 15; restoring an older backup clears letters (their files come back with the documents). The weekly summary settings (`weekly`: notify, day, time, quiet days, last week notified) live in the planner body, which needs no table change. The upgrade keeps a verified `Backups/before-v15-<uuid>.db` snapshot first.
+
 ## Storage format 14: watched companies and paper reviews (1.8.0)
 
 Migration 014 adds five tables and changes no existing row:
