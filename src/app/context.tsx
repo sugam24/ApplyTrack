@@ -22,9 +22,12 @@ import {
 import { Segmented, Select, type Option } from "../ui/controls";
 import type { Role, Watching } from "../features/watch";
 import type { Paper } from "../features/papers";
+import type { Letter } from "../features/letters";
+import type { Report } from "../features/Export";
 
 export type Page =
   | "Dashboard"
+  | "Weekly summary"
   | "Applications"
   | "Saved links"
   | "Company watch"
@@ -89,6 +92,8 @@ export type Ctx = {
   countries: string[];
   /** Saves one record as a text file, or opens the print window to save it as a PDF. */
   exportRecord: (id: string, format: "text" | "pdf") => void;
+  /** Saves any report as a text file (its own text when given) or prints it. */
+  exportReport: (r: Report, format: "text" | "pdf", text?: string) => void;
   setCountries: (list: string[]) => Promise<boolean>;
   /** Asks, then deletes a trashed job or archived record for good, with a few seconds to undo. */
   purge: (id: string, label: string) => void;
@@ -128,6 +133,8 @@ export type Ctx = {
   addRole: (role: Role) => void;
   /** Paper reviews, linked to professors. */
   papers: Paper[];
+  /** Letters (SOPs, motivation letters…) per academic record, with versions. */
+  letters: Letter[];
 };
 export const AppContext = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppContext);

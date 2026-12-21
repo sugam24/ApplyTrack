@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { WeekCard } from "./Weekly";
 import { Briefcase, GraduationCap, Hourglass, Sparkles } from "lucide-react";
 import {
   academicQuiet,
@@ -146,6 +147,7 @@ export default function Dashboard({
       <div className="dashgrid">
         <div className="col">
           <TodayList openCalendar={(f) => app.go("Calendar", { calendar: f })} />
+          {!empty && <WeekCard track={track} />}
           <section className="card">
             <header className="cardhead">
               <h2>Deadlines in the next 30 days</h2>

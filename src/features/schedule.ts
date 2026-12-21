@@ -29,6 +29,7 @@ export type Plan = {
   currency?: string;
   checklist?: string[];
   placeholders?: Record<string, string>;
+  weekly?: { notify: boolean; day: number; time: string; quiet: number; last?: string };
 };
 export const initial: Plan = {
   tasks: [],

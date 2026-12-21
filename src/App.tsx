@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Bookmark,
   Radar,
+  CalendarRange,
   Building2,
   CalendarDays,
   Check,
@@ -34,8 +35,12 @@ import Viewer from "./features/Viewer";
 import CvLibrary from "./features/CvLibrary";
 import { noLibrary, type Library } from "./features/cvs";
 import WatchPage from "./features/Watch";
+import WeeklyPage from "./features/Weekly";
+import { headline, summary, weekKey } from "./features/weekly";
 import { due, noWatching, type Role, type Watching } from "./features/watch";
 import type { Paper } from "./features/papers";
+import type { Letter } from "./features/letters";
+import { setLettersRef } from "./features/Letters";
 import { describe } from "./features/Attach";
 import Privacy, { checkPrivacyBridge } from "./features/Privacy";
 import Gmail, { useGmail } from "./features/Gmail";
@@ -68,6 +73,7 @@ const icons: Record<Page, typeof LayoutDashboard> = {
   Applications: ClipboardList,
   "Saved links": Bookmark,
   "Company watch": Radar,
+  "Weekly summary": CalendarRange,
   Templates: MailPlus,
   Calendar: CalendarDays,
   Documents: Files,
@@ -84,7 +90,7 @@ export const GMAIL = false;
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
-  ["Track", ["Dashboard", "Applications", "Saved links", "Company watch", "Templates", "Calendar", "Documents"]],
+  ["Track", ["Dashboard", "Weekly summary", "Applications", "Saved links", "Company watch", "Templates", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
   ["Setup", GMAIL ? ["Gmail", "Privacy", "Settings"] : ["Settings"]],
@@ -99,6 +105,7 @@ type Workspace = {
   cvs?: Library;
   watching?: Watching;
   papers?: Paper[];
+  letters?: Letter[];
   plan: Plan;
   documents: Doc[];
   folder: string;
@@ -141,6 +148,9 @@ export default function App() {
   const [cvs, setCvs] = useState<Library>(noLibrary);
   const [watching, setWatching] = useState<Watching>(noWatching);
   const [papers, setPapers] = useState<Paper[]>([]);
+  const [letters, setLetters] = useState<Letter[]>([]);
+  const lettersNow = useRef<Letter[]>([]);
+  setLettersRef(() => lettersNow.current);
   const [checking, setChecking] = useState(false);
   const [rates, setRates] = useState<Rates | null>(null);
   const [writing, setWriting] = useState<string[]>([]);
@@ -197,6 +207,7 @@ export default function App() {
           ...(a.currency ? { currency: a.currency } : {}),
           ...(a.checklist ? { checklist: a.checklist } : {}),
           ...(a.placeholders ? { placeholders: a.placeholders } : {}),
+          ...(a.weekly ? { weekly: a.weekly } : {}),
         }));
         return true;
       case "Load":
@@ -247,6 +258,8 @@ export default function App() {
       setCvs(data.cvs ?? noLibrary);
       setWatching(data.watching ?? noWatching);
       setPapers(data.papers ?? []);
+      setLetters(data.letters ?? []);
+      lettersNow.current = data.letters ?? [];
       setReady(true);
   }
   // A message while a window is open shows inside that window, not behind it.
@@ -512,12 +525,14 @@ export default function App() {
   const [printing, setPrinting] = useState<Report | null>(null);
   async function exportRecord(id: string, format: "text" | "pdf") {
     const r = report(id, { jobs: records, academics, drops, docs, plan, targets });
-    if (!r) return;
+    if (r) await exportReport(r, format);
+  }
+  async function exportReport(r: Report, format: "text" | "pdf", plain?: string) {
     if (format === "pdf") {
       setPrinting({ ...r });
       return;
     }
-    const text = asText(r);
+    const text = plain ?? asText(r);
     try {
       if (native) await invoke("export_text", { text, name: r.file });
       else {
@@ -701,6 +716,17 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, [native, ready, watchCount]);
+  /* ---------- the weekly summary notification ---------- */
+  const weeklyTried = useRef("");
+  useEffect(() => {
+    const w = plan.weekly;
+    if (!native || !ready || !w?.notify || pending.current) return;
+    const week = weekKey(w, now);
+    if (!week || week === w.last || weeklyTried.current === week) return;
+    weeklyTried.current = week;
+    const s = summary(todayIso(), { jobs: records, academics, drops, emails: outreach.emails, letters, events }, w.quiet);
+    void run({ kind: "Weekly", week, text: "Your weekly summary is ready. " + headline(s) });
+  }, [native, ready, now, plan.weekly]);
   const latestWatches = useRef(watching.watches);
   latestWatches.current = watching.watches;
   const pageRef = useRef(page);
@@ -779,6 +805,7 @@ export default function App() {
     countries: plan.countries ?? defaultCountries,
     setCountries,
     exportRecord: (id, format) => void exportRecord(id, format),
+    exportReport: (r, format, text) => void exportReport(r, format, text),
     setDropStatus,
     trashDrop,
     purge: (id, label) => confirmPurge({ id, label }),
@@ -817,6 +844,7 @@ export default function App() {
       setJobForm({ company, role, link: { id: "", kind: "job", url: role.url, note: "", apply_by: "", added: "", record: "" } });
     },
     papers,
+    letters,
     rates,
     home: plan.currency ?? DEFAULT_HOME,
     mine: plan.placeholders ?? {},
@@ -848,6 +876,7 @@ export default function App() {
       switcher: "pair",
       sub: ctx.pair === "academic" ? "Programs to look at later, with their deadlines" : "Jobs to look at later, with apply-by dates",
     },
+    "Weekly summary": { sub: "What you sent in the last 7 days, what is due in the next 7 and who to follow up with" },
     "Company watch": {
       sub: "New roles at companies you choose, checked once a day",
     },
@@ -995,6 +1024,7 @@ export default function App() {
               {page === "Templates" && <TemplatesPage />}
               {page === "Saved links" && <SavedLinksPage />}
               {page === "Company watch" && <WatchPage />}
+              {page === "Weekly summary" && <WeeklyPage />}
               {page === "Calendar" && (
                 <Planner
                   initialFilter={preset.calendar ?? ""}
