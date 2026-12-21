@@ -1,8 +1,8 @@
 # ApplyTrack
 
-ApplyTrack is a desktop app for Linux that keeps track of job applications and academic applications (PhD and Master's programs, scholarships, professors and universities) in one place. It works offline. Everything is stored in one folder on your computer, `~/Documents/ApplyTrack`, which you can open, copy and back up.
+ApplyTrack is a desktop app for Linux that keeps track of job applications and academic applications (PhD and Master's programs, scholarships, professors and universities) in one place. It works offline, apart from reading a link you paste and daily exchange rates. Everything is stored in one folder on your computer, `~/Documents/ApplyTrack`, which you can open, copy and back up.
 
-Current version: **1.5.2**
+Current version: **1.6.0**
 
 ![The ApplyTrack dashboard: today's tasks, deadlines and how jobs and academic applications are going](docs/images/dashboard.png)
 
@@ -40,7 +40,7 @@ ApplyTrack runs on Ubuntu (amd64). It is installed from a `.deb` package that yo
 3. Install the package:
 
    ```bash
-   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.5.2_amd64.deb
+   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.6.0_amd64.deb
    ```
 
 4. Open **ApplyTrack** from the applications menu.
@@ -66,6 +66,7 @@ Everything lives in `~/Documents/ApplyTrack`. Uninstalling ApplyTrack never touc
 | --- | --- |
 | `Documents/` | Your CVs, cover letters and other files, as normal files sorted by type. ApplyTrack also keeps a copy, so a deleted file comes back on the next launch. |
 | `Data/applytrack.db` | Jobs, academic records, calendar and settings, as a plain SQLite file. Close ApplyTrack before copying it. |
+| `Templates/` | A plain text copy of your email templates, rewritten after each change. |
 | `Backups/` | A daily copy (the newest 30 days, then weekly for 12 weeks and monthly for 12 months), plus copies saved before upgrades and restores. |
 
 In **Settings › Your data** you can open the folder, save a backup copy anywhere, restore a daily copy, or restore from a backup file. Restoring saves your current records to `Backups/` first.
@@ -75,6 +76,7 @@ Good to know:
 - Only one ApplyTrack window can edit the folder at a time.
 - Nothing is deleted automatically. Records in **Trash & archive** stay until you choose **Delete forever**, which asks first and offers Undo for a few seconds.
 - ApplyTrack does not connect to any email account. Gmail import code is in the source but turned off.
+- ApplyTrack goes online only when you ask it to read a link (that one page) and about once a day for exchange rates (api.frankfurter.dev). Nothing about you is sent. Everything else works offline.
 
 ## Screenshots
 
@@ -87,6 +89,18 @@ All screenshots use made-up sample records.
 **Applications › Academics**: PhD and Master's programs, scholarships and professors.
 
 ![Programs list with university, country, deadline and sent date](docs/images/academics.png)
+
+**Templates**: your emails in categories, with placeholders filled from each record.
+
+![Templates page with categories on the left and template cards with highlighted placeholders](docs/images/templates.png)
+
+**Write email**: a template filled for one professor, ready to open in Gmail or your mail app.
+
+![Write email window with the filled-in email and the placeholders still to fill](docs/images/write-email.png)
+
+**Add from link**: paste a job or program link and check what was read before it goes into the form.
+
+![Job form with the values read from a job board link, each with its source](docs/images/add-from-link.png)
 
 **Calendar**: interviews, deadlines, follow-ups and your own tasks.
 
@@ -105,15 +119,23 @@ The sidebar has these pages:
   - Each record gets a permanent tag: J for jobs, A for academic records, D for CV drops.
   - Rows show how long ago you applied, such as "2 wk ago".
   - Use **CV drops** for CVs left with companies that have no opening. **Drop again** keeps every earlier drop and the CV you sent each time.
+- **Saved links**: jobs and programs to look at later, with a note and an apply-by date. **Make a job** or **Make a program** turns one into a record.
+- **Templates**: the emails you send most, in your own categories, with placeholders such as `{last_name}`, `{research_area}` or `{company}`.
 - **Calendar**: deadlines, interviews, follow-ups and your own tasks, in Day, Week, Month, Year or Agenda view. You can export items to an `.ics` file for GNOME Calendar or Google Calendar.
 - **Documents**: every file, and where you used it. PDFs, images and text open inside ApplyTrack.
 - **Insights**: how your applications are going over a chosen period.
 - **Organizations**: companies and universities, with their roles and programs.
 - **Import & export**: jobs from and to CSV files.
 - **Trash & archive**: restore records, or delete them for good.
-- **Settings**: theme, text size, your list of countries, keyboard shortcuts and your data folder.
+- **Settings**: theme, text size, your list of countries, your home currency, the program document checklist, keyboard shortcuts and your data folder.
 
 Tips:
+
+- **Write email.** Open a job, professor or program and choose **Write email**. Pick a template, check the email, then **Open in Gmail** or **Open in mail app**. ApplyTrack never reads or sends mail; afterwards it asks whether you sent it and logs it with the record. **Email several** on the Professors list writes to each professor separately, one after another.
+- **Add from link.** Paste a job advert (Greenhouse, Lever, Ashby, SmartRecruiters, Workday, or a page with standard job data) or a program page (DAAD, many university pages). You see every value found and where it came from before anything goes into the form. LinkedIn, Indeed, Glassdoor, Handshake and XING need a login and are not read: paste their text instead.
+- **Deadlines with a time zone.** Any deadline can have a time and zone, such as 23:59 New York. It is shown in your time with the original next to it.
+- **Germany.** Turn on **Applies via uni-assist** for a program to get a reminder to request your VPD 8 weeks before the deadline.
+- **Fees in your currency.** Fees and salaries in other currencies also show roughly in NPR (or the currency you choose in Settings), from daily central bank rates.
 
 - **Search with several keywords.** Type a word and press Enter (or type a comma) to keep it, then add more. Choose **Match all** or **Match any**. Each page remembers its filters and search.
 - **Export one record.** Open a record and choose **Export**: a text file, or a PDF through the print window ("Print to File").
@@ -162,7 +184,7 @@ Run these from the project folder. Use synthetic data only.
 | Interface tests | `npm test` |
 | Interface build | `npm run build` |
 | Storage, migration and mail tests | `source .native/env && cd src-tauri && cargo test --locked --offline --release --features tauri/custom-protocol` |
-| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.5.2_amd64.deb` |
+| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.6.0_amd64.deb` |
 | Every form and flow in WebKitGTK, at three window sizes | `scripts/check-webkit-e2e.sh` |
 | Upgrade from an older package | `scripts/check-upgrade.sh OLD.deb NEW.deb src-tauri/target/release/deps/applytrack-HASH` |
 

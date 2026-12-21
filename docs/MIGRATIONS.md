@@ -59,3 +59,16 @@ Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, int
 ## Storage format 11: job country (1.4.0)
 
 Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
+
+## Storage format 12: email templates, sent emails and saved links (1.6.0)
+
+Migration 012 adds four tables and changes no existing row:
+
+- `template_categories(id, track, name, position)`: track is `professional` or `academic`; names are unique per track ignoring case (checked in Rust).
+- `templates(id, category, name, subject, body, follow_up, position)`: `follow_up` is empty or 1–365 days. Deleting a category deletes its templates (`ON DELETE CASCADE`), only after the person confirms and the Undo time has passed.
+- `emails(id, target, sent, recipient, template, subject, body)`: one row per email the person says they sent ("Did you send it?" → Yes). `target` is a job or academic record; the row is removed only when that record is deleted for good.
+- `saved_links(id, kind, url, note, apply_by, added, record)`: links kept for later; `record` points at the job or program made from it.
+
+Deadline fields (`deadline` on jobs, academic fields ending in "deadline", "Apply by", "Contact by") also accept `YYYY-MM-DD HH:MM Area/City`; the zone must exist in `/usr/share/zoneinfo`. A plain date stays valid. The planner body gains optional `currency`, `checklist` and `placeholders` (no table change). Exchange rates are a cache file, `exchange-rates.json`, next to the database and are not part of backups. After each template change a plain copy is written to `Templates/ApplyTrack templates.txt` in the ApplyTrack folder.
+
+Backups and restores copy the four tables when both copies are format 12. Restoring an older backup clears sent emails and saved links but keeps the templates and categories, which belong to no record. The upgrade keeps a verified `Backups/before-v12-<uuid>.db` snapshot first.
