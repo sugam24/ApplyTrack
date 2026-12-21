@@ -14,7 +14,7 @@
     const clipped = $$('button, h1, h2').filter(b => !b.classList.contains('chip') && b.offsetParent && b.scrollWidth > b.clientWidth + 2 && getComputedStyle(b).overflow !== 'visible').map(txt).slice(0, 5);
     check(label + ' no clipped buttons', !clipped.length, clipped.join(' / '));
   };
-  for (const p of ['Dashboard', 'Applications', 'Saved links', 'Templates', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
+  for (const p of ['Dashboard', 'Applications', 'Saved links', 'Company watch', 'Templates', 'Calendar', 'Documents', 'Insights', 'Organizations', 'Import', 'Trash', 'Settings']) {
     go(p); await sleep(400); await pageCheck(p);
   }
   go('Applications'); await sleep(200); show('Professional'); await sleep(200); radio('Professional records', 'Jobs'); await sleep(300);
@@ -23,6 +23,15 @@
   click(btn('Drop a CV')); await until(dlg); await sleep(200); await pageCheck('Drop a CV'); await escapeAll();
   show('Academics'); await sleep(300);
   for (const k of ['Programs', 'Scholarships', 'Professors']) { radio('Academic records', k); await sleep(300); await pageCheck(k); click($('#add-record')); await until(dlg); await sleep(200); await pageCheck('Add ' + k); await escapeAll(); }
+  const prof = $('table.records tbody tr');
+  if (prof) { click(prof); await until(dlg); await sleep(300); await pageCheck('Professor panel with papers'); await escapeAll(); }
+  radio('Academic records', 'Papers'); await sleep(300); await pageCheck('Papers');
+  click($('#add-record')); await until(dlg); await sleep(200); await pageCheck('Add paper'); await escapeAll();
+  go('Company watch'); await sleep(300);
+  const cw = $$('[aria-label="Show in company watch"] button');
+  for (const b of cw) { click(b); await sleep(250); await pageCheck('Company watch ' + txt(b)); }
+  click(btn('Watch a company')); await until(dlg); await sleep(200); await pageCheck('Watch a company'); await escapeAll();
+  go('Applications'); await sleep(200); show('Academics'); await sleep(200);
   radio('Academic records', 'Programs'); await sleep(300); click(btn('Add from link')); await until(dlg); await sleep(200); await pageCheck('Program from link'); await escapeAll();
   go('Templates'); await sleep(300); show('Academics'); await sleep(300);
   if (!$('.catlist')) { click(btn('Add category')); await until(dlg); await sleep(150); setv(inp('Name'), 'Narrow check'); click($('footer button.primary', dlg())); await until(() => !dlg(), 3000); await sleep(300); }
