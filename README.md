@@ -2,7 +2,7 @@
 
 ApplyTrack is a desktop app for Linux that keeps track of job applications and academic applications (PhD and Master's programs, scholarships, professors and universities) in one place. It works offline, apart from reading a link you paste and daily exchange rates. Everything is stored in one folder on your computer, `~/Documents/ApplyTrack`, which you can open, copy and back up.
 
-Current version: **1.6.0**
+Current version: **1.7.0**
 
 ![The ApplyTrack dashboard: today's tasks, deadlines and how jobs and academic applications are going](docs/images/dashboard.png)
 
@@ -40,7 +40,7 @@ ApplyTrack runs on Ubuntu (amd64). It is installed from a `.deb` package that yo
 3. Install the package:
 
    ```bash
-   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.6.0_amd64.deb
+   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.7.0_amd64.deb
    ```
 
 4. Open **ApplyTrack** from the applications menu.
@@ -122,7 +122,7 @@ The sidebar has these pages:
 - **Saved links**: jobs and programs to look at later, with a note and an apply-by date. **Make a job** or **Make a program** turns one into a record.
 - **Templates**: the emails you send most, in your own categories, with placeholders such as `{last_name}`, `{research_area}` or `{company}`.
 - **Calendar**: deadlines, interviews, follow-ups and your own tasks, in Day, Week, Month, Year or Agenda view. You can export items to an `.ics` file for GNOME Calendar or Google Calendar.
-- **Documents**: every file, and where you used it. PDFs, images and text open inside ApplyTrack.
+- **Documents**: every file, and where you used it. PDFs, images and text open inside ApplyTrack. **Your CVs** at the top keeps your general CVs ("Data engineering", "AI/ML", "Research"…) with a **Replace** button; every earlier version is kept, and each application remembers the exact version you sent.
 - **Insights**: how your applications are going over a chosen period.
 - **Organizations**: companies and universities, with their roles and programs.
 - **Import & export**: jobs from and to CSV files.
@@ -132,7 +132,7 @@ The sidebar has these pages:
 Tips:
 
 - **Write email.** Open a job, professor or program and choose **Write email**. Pick a template, check the email, then **Open in Gmail** or **Open in mail app**. ApplyTrack never reads or sends mail; afterwards it asks whether you sent it and logs it with the record. **Email several** on the Professors list writes to each professor separately, one after another.
-- **Add from link.** Paste a job advert (Greenhouse, Lever, Ashby, SmartRecruiters, Workday, or a page with standard job data) or a program page (DAAD, many university pages). You see every value found and where it came from before anything goes into the form. LinkedIn, Indeed, Glassdoor, Handshake and XING need a login and are not read: paste their text instead.
+- **Add from link.** Paste a job advert (Greenhouse, Lever, Ashby, SmartRecruiters, Workday, Workable, Personio, or a page with standard job data) or a program page (DAAD, many university pages). You see every value found and where it came from before anything goes into the form. LinkedIn, Indeed, Glassdoor, Handshake and XING need a login and are not read: paste their text instead.
 - **Deadlines with a time zone.** Any deadline can have a time and zone, such as 23:59 New York. It is shown in your time with the original next to it.
 - **Germany.** Turn on **Applies via uni-assist** for a program to get a reminder to request your VPD 8 weeks before the deadline.
 - **Fees in your currency.** Fees and salaries in other currencies also show roughly in NPR (or the currency you choose in Settings), from daily central bank rates.
@@ -184,7 +184,7 @@ Run these from the project folder. Use synthetic data only.
 | Interface tests | `npm test` |
 | Interface build | `npm run build` |
 | Storage, migration and mail tests | `source .native/env && cd src-tauri && cargo test --locked --offline --release --features tauri/custom-protocol` |
-| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.6.0_amd64.deb` |
+| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.7.0_amd64.deb` |
 | Every form and flow in WebKitGTK, at three window sizes | `scripts/check-webkit-e2e.sh` |
 | Upgrade from an older package | `scripts/check-upgrade.sh OLD.deb NEW.deb src-tauri/target/release/deps/applytrack-HASH` |
 
@@ -192,7 +192,7 @@ Notes:
 
 - `check-package.sh` needs desktop-file-utils and a graphical session. It unpacks the package into a temporary folder, checks the desktop entry, icon and libraries, and launches it with isolated settings.
 - `check-webkit-e2e.sh` drives the real interface in WebKitGTK (the engine the app uses) against the real Rust storage, in a throwaway `/tmp` folder. It needs python3-gi with WebKit2 4.1.
-- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `previous` when the old package uses the storage format just before this one (1.5.2 to 1.6.0), or `same-schema` when both use the same format. It opens and closes three windows in a temporary home; leave them alone while it runs.
+- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `previous` when the old package uses the storage format just before this one (1.6.0 to 1.7.0), or `same-schema` when both use the same format. It opens and closes three windows in a temporary home; leave them alone while it runs.
 - `scripts/launch-test-profile.sh` opens a separate, persistent test profile. Use it only with synthetic records.
 
 ## More documentation

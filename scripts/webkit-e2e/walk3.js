@@ -53,7 +53,7 @@
     click(btn('Your details')); await until(dlg); await sleep(150);
     setv(inp('Your name · {my_name}'), 'Asha Sample');
     check('typed details ask before closing', await asksOnClose());
-    click(btn('Add your own placeholder', dlg())); await sleep(100);
+    click(btn('Add a link or detail', dlg())); await sleep(100);
     setv(byLabel('Placeholder name'), 'Paper Title!'); await sleep(50);
     check('own placeholder name cleaned', byLabel('Placeholder name').value === 'paper_title_', byLabel('Placeholder name').value);
     setv(byLabel('Placeholder name'), 'paper_title'); await sleep(50);

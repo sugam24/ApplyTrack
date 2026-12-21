@@ -60,6 +60,17 @@ Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, int
 
 Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
 
+## Storage format 13: your CVs, their versions and the CV sent with each email (1.7.0)
+
+Migration 013 adds three tables and one column, and changes no existing row:
+
+- `cvs(id, name, track, position)`: a named general CV such as "Data engineering" or "Research"; `track` is `professional`, `academic` or `both`; names are unique ignoring case (checked in Rust).
+- `cv_versions(cv, digest, added)`: every file ever uploaded for that CV, pointing at the content-addressed `documents` row. The newest `added` is the current version; "Make current" gives an older one a new time. Removing a CV from Your CVs removes these rows only after the Undo time; the files stay in Documents.
+- `category_cvs(category, cv)`: the CV usually sent with a template category, used first by Write email.
+- `emails.cv`: the checksum of the CV file the person says they attached, or empty. Logging such an email also links that file to the record and, for a job with no CV yet, sets its CV field.
+
+Backups and restores copy the three tables when both copies are format 13. Restoring an older backup clears Your CVs (the files themselves are restored with the documents) and keeps sent emails with no CV. The upgrade keeps a verified `Backups/before-v13-<uuid>.db` snapshot first.
+
 ## Storage format 12: email templates, sent emails and saved links (1.6.0)
 
 Migration 012 adds four tables and changes no existing row:

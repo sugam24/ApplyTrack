@@ -81,11 +81,11 @@ export default function CvLibrary() {
                     </p>
                   </>
                 ) : (
-                  <p className="muted small">No file yet. Use Replace to add one.</p>
+                  <p className="muted small">No file yet.</p>
                 )}
                 <footer>
                   <label className={"button primary" + (busy ? " disabled" : "")}>
-                    <Upload /> Replace
+                    <Upload /> {now ? "Replace" : "Add the file"}
                     <input
                       type="file"
                       accept={accept}

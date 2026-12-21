@@ -28,8 +28,10 @@
     setv(inp('GitHub · {my_github}'), 'https://github.com/asha-sample');
     check('typed details ask before closing', await asksOnClose());
     click(btn('Add a link or detail', dlg())); await sleep(150);
-    check('own detail starts with my_', byLabel('Placeholder name').value === 'my_');
-    setv(byLabel('Placeholder name'), 'my_kaggle'); await sleep(50); setv(byLabel('Value for my_kaggle'), 'https://kaggle.com/asha');
+    const names = () => $$('input', dlg()).filter(x => x.getAttribute('aria-label') === 'Placeholder name');
+    const last = () => names()[names().length - 1];
+    check('own detail starts with my_', last().value === 'my_', names().map(x => x.value).join(','));
+    setv(last(), 'my_kaggle'); await sleep(50); setv(byLabel('Value for my_kaggle'), 'https://kaggle.com/asha');
     await save('Save details'); await escapeAll();
     click(btn('Your details')); await until(dlg); await sleep(200);
     check('links kept', inp('GitHub · {my_github}').value === 'https://github.com/asha-sample' && byLabel('Value for my_kaggle') && byLabel('Value for my_kaggle').value === 'https://kaggle.com/asha');
@@ -86,6 +88,14 @@
     const after = $$('.cvversions li', dlg());
     check('older made current', after.length === 2 && /current/.test(txt(after[0])));
     await escapeAll();
+  });
+
+  await step('viewer closes when you leave the page', async () => {
+    click(btn('View', card('Data engineering'))); await until(() => $('.overlay.viewer'), 3000);
+    check('cv opens in the viewer', $('.overlay.viewer') && /Data engineering CV/.test($('.overlay.viewer').getAttribute('aria-label')));
+    go('Templates'); await sleep(300);
+    check('viewer closed on another page', !$('.overlay.viewer'));
+    go('Documents'); await sleep(300);
   });
 
   await step('your cvs: rename, remove and undo', async () => {

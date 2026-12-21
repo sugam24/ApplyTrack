@@ -139,6 +139,8 @@ export default function App() {
   const [folder, setFolder] = useState("");
   const [verified, lastBackup] = useState<string | null>(null);
   const [viewing, view] = useState<Doc>();
+  // A file open in the viewer closes when you go to another page.
+  useEffect(() => view(undefined), [page]);
   const [now, tick] = useState(() => new Date());
   const [ready, setReady] = useState(!native);
   const mail = useGmail(GMAIL && native && ready);
