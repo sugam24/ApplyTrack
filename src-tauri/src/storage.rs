@@ -2691,9 +2691,17 @@ mod tests {
         // Typing into an unsubmitted draft updates it; a file makes a new version.
         store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Second draft about data.".into()), filename: None, encoded: None })?;
         assert_eq!(crate::letters::list(&store.db)?[0].versions.len(), 1);
+        // On a later day, the earlier text is kept as its own version.
+        store.db.execute("UPDATE letter_versions SET added='2026-01-02 10:00:00.000'", [])?;
+        store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Second draft about data.".into()), filename: None, encoded: None })?;
+        assert_eq!(crate::letters::list(&store.db)?[0].versions.len(), 1, "unchanged text makes no version");
+        store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Second draft, next day.".into()), filename: None, encoded: None })?;
+        let both = crate::letters::list(&store.db)?.remove(0).versions;
+        assert_eq!((both.len(), both[1].text.as_str()), (2, "Second draft about data."));
+        store.change(Action::LetterCurrent { version: both[1].id.clone() })?;
         store.change(Action::Letter { letter: with_id(sop.clone()), text: None, filename: Some("sop.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic sop v2")) })?;
         let l = crate::letters::list(&store.db)?.remove(0);
-        assert_eq!(l.versions.len(), 2);
+        assert_eq!(l.versions.len(), 3);
         assert_eq!(l.versions[0].text, "Second draft about data.");
         assert!(!l.versions[0].file.is_empty());
         assert!(store.change(Action::Letter { letter: with_id(sop.clone()), text: None, filename: Some("sop.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic sop v2")) }).is_err());
@@ -2706,7 +2714,7 @@ mod tests {
         store.change(Action::LetterSubmitted { version: sent.clone(), date: "2026-12-21".into() })?;
         store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Third, after submitting.".into()), filename: None, encoded: None })?;
         let l = crate::letters::list(&store.db)?.remove(0);
-        assert_eq!(l.versions.len(), 3);
+        assert_eq!(l.versions.len(), 4);
         let old = l.versions.iter().find(|v| v.id == sent).unwrap();
         assert_eq!((old.text.as_str(), old.submitted.as_str()), ("Second draft about data.", "2026-12-21"));
         assert_eq!(l.versions[0].file, old.file, "the file goes on to the new version");

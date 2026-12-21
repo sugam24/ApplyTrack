@@ -181,7 +181,9 @@ pub fn save(tx: &Connection, mut l: Letter, text: Option<String>, upload: Option
     let text = text.unwrap_or_else(|| now.as_ref().map(|v| v.text.clone()).unwrap_or_default());
     match now {
         Some(v) if file.is_none() && v.text == text => {}
-        Some(v) if file.is_none() && v.submitted.is_empty() => {
+        // Typing again on the day of the current version updates it; on a later day the
+        // earlier text is kept as its own version.
+        Some(v) if file.is_none() && v.submitted.is_empty() && same_day(tx, &v.added)? => {
             tx.execute(&format!("UPDATE letter_versions SET text=?, added={NOW} WHERE id=?"), params![text, v.id])?;
         }
         Some(v) if file.as_deref() == Some(v.file.as_str()) && v.text == text => {
@@ -195,6 +197,11 @@ pub fn save(tx: &Connection, mut l: Letter, text: Option<String>, upload: Option
         }
     }
     Ok(l.id)
+}
+
+/// Whether a stored time is from today (UTC, as stored).
+fn same_day(tx: &Connection, added: &str) -> Result<bool> {
+    Ok(tx.query_row("SELECT date(?)=date('now')", [added], |r| r.get(0))?)
 }
 
 /// Marks a version as the one sent with the application on `date`, or clears it.
