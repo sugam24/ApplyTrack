@@ -1582,7 +1582,8 @@ mod tests {
         let key = profile_key("desktop", true)?;
         let db = connect(&path, &key, true)?;
         verify(&db)?;
-        // 5 rehearses 0.6.0 to the current schema. CURRENT rehearses a same-schema
+        // 5 rehearses 0.6.0 to the current schema, CURRENT - 1 the previous
+        // release (1.5.2 to 1.6.0). CURRENT rehearses a same-schema
         // upgrade such as 1.0.0-rc.1 to 1.0.0, which must not migrate or snapshot.
         let from: i64 = std::env::var("APPLYTRACK_UPGRADE_FROM")
             .unwrap_or_else(|_| "5".into())
@@ -1620,7 +1621,7 @@ mod tests {
                 assert_eq!(recovered.jobs()?[0].details["jobId"], "TEST-42");
             }
             "seed" => {
-                assert_eq!(version(&db)?, 5);
+                assert_eq!(version(&db)?, from);
                 drop(db);
                 let db = connect(&path, &key, false)?;
                 let tx = db.unchecked_transaction()?;
@@ -1640,7 +1641,7 @@ mod tests {
                 )?;
                 assert!(old.next().is_none());
                 verify(&backup)?;
-                assert_eq!(version(&backup)?, 5);
+                assert_eq!(version(&backup)?, from);
                 for source in [&backup, &db] {
                     let count:i64=source.query_row("SELECT count(*) FROM jobs JOIN job_details ON job=id WHERE company='Synthetic Company' AND field='jobId' AND value='TEST-42'",[],|r|r.get(0))?;
                     assert_eq!(count, 1);

@@ -3,11 +3,14 @@
 set -euo pipefail
 root=$(mktemp -d /tmp/applytrack-upgrade.XXXXXXXX)
 tests=$(realpath "${3:?Provide the compiled Rust test executable}")
-# Optional fourth argument: same-schema (for example 1.0.0-rc.1 to 1.0.0).
+# Optional fourth argument: previous (from the last storage format, such as
+# 1.5.2 to 1.6.0) or same-schema (for example 1.0.0-rc.1 to 1.0.0).
+current=12
 mode=${4:-schema-5}
 case $mode in
-  schema-5) from=5 marker="before-v11-*.db" ;;
-  same-schema) from=11 marker="jobs.db" ;;
+  schema-5) from=5 marker="before-v$current-*.db" ;;
+  previous) from=$((current - 1)) marker="before-v$current-*.db" ;;
+  same-schema) from=$current marker="jobs.db" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac
 trap 'rm -rf -- "$root"' EXIT
@@ -19,7 +22,7 @@ if [[ $display != /* ]]; then display="$XDG_RUNTIME_DIR/$display"; fi
 env -i HOME="$root" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$root/run" \
   WAYLAND_DISPLAY="$display" GDK_BACKEND=wayland XDG_DATA_HOME="$root/data" \
   XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state" \
-  APPLYTRACK_UPGRADE_FROM="$from" APPLYTRACK_UPGRADE_MARKER="$marker" \
+  APPLYTRACK_UPGRADE_FROM="$from" APPLYTRACK_UPGRADE_MARKER="$marker" APPLYTRACK_CURRENT="$current" \
   dbus-run-session -- bash -euo pipefail -c '
     printf %s disposable-only | gnome-keyring-daemon --unlock --components=secrets >/dev/null
     profile="$XDG_DATA_HOME/dev.applytrack.desktop/desktop"
@@ -49,13 +52,13 @@ env -i HOME="$root" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$root/run" \
     launch new restart jobs.db
     APPLYTRACK_UPGRADE_STEP=verify "$1" --ignored --exact storage::tests::packaged_upgrade | tee /dev/stderr | grep "1 passed"
     test -s "$profile/jobs.db"
-    if [[ $APPLYTRACK_UPGRADE_FROM == 11 ]]; then
-      if compgen -G "$profile/before-v11-*.db" >/dev/null; then
+    if [[ $APPLYTRACK_UPGRADE_FROM == "$APPLYTRACK_CURRENT" ]]; then
+      if compgen -G "$profile/before-v$APPLYTRACK_CURRENT-*.db" >/dev/null; then
         echo "Unexpected migration snapshot for a same-schema upgrade" >&2
         exit 1
       fi
     else
-      test -s "$profile"/before-v11-*.db
+      test -s "$profile"/before-v"$APPLYTRACK_CURRENT"-*.db
     fi
     test ! -e "$profile/jobs.db-journal"
     if grep -aiEq "Synthetic Company|TEST-42|access_token|refresh_token|client_secret|@example.test|@campus.test" "$HOME"/*.log; then

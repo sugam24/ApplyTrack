@@ -192,7 +192,7 @@ Notes:
 
 - `check-package.sh` needs desktop-file-utils and a graphical session. It unpacks the package into a temporary folder, checks the desktop entry, icon and libraries, and launches it with isolated settings.
 - `check-webkit-e2e.sh` drives the real interface in WebKitGTK (the engine the app uses) against the real Rust storage, in a throwaway `/tmp` folder. It needs python3-gi with WebKit2 4.1.
-- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `same-schema` when both versions use the same storage format. It opens and closes three windows in a temporary home; leave them alone while it runs.
+- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `previous` when the old package uses the storage format just before this one (1.5.2 to 1.6.0), or `same-schema` when both use the same format. It opens and closes three windows in a temporary home; leave them alone while it runs.
 - `scripts/launch-test-profile.sh` opens a separate, persistent test profile. Use it only with synthetic records.
 
 ## More documentation
