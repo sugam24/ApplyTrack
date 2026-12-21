@@ -13,3 +13,6 @@ number here is made up. Each file copies only the shape of the real answer
 - personio.xml: {company}.jobs.personio.de/xml (one feed with every open job)
 - period-program.html: a German programme page whose deadline is a period written "01.02. – 31.05." and whose fee heading comes before the amount
 - robot-check.html: a "not a bot" challenge page, which is refused with a clear message
+- gh-list.json, lever-list.json, workable-list.json, sr-list.json, recruitee-list.json: the public job lists of a whole company (watched companies); personio.xml and ashby.json serve as lists too
+- careers-embed.html: a company career page that embeds a Greenhouse board
+- careers-np-1.html, careers-np-2.html: a career page without a job list, before and after a new role appears

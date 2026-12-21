@@ -281,7 +281,7 @@ pub fn verify(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     "CV",
     "Cover letter",
     "Statement of purpose",
@@ -289,6 +289,7 @@ const KINDS: [&str; 8] = [
     "Transcript",
     "Letter",
     "Offer",
+    "Paper",
     "Other",
 ];
 
@@ -375,6 +376,7 @@ fn folder_for(category: &str) -> String {
         "Transcript" => "Transcripts".into(),
         "Letter" => "Letters".into(),
         "Offer" => "Offers".into(),
+        "Paper" => "Papers".into(),
         _ => "Other".into(),
     }
 }

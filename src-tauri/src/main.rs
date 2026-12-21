@@ -1,5 +1,7 @@
 mod academic;
 mod cvs;
+mod papers;
+mod watch;
 mod desktop;
 mod drops;
 mod fetch;
@@ -93,6 +95,8 @@ fn main() {
             storage::document_file,
             storage::templates_file,
             fetch::fetch_link,
+            storage::check_watches,
+            storage::watch_detect,
             rates::exchange_rates,
             desktop::open_mail,
             desktop::background_mode,

@@ -32,6 +32,7 @@ export const kinds = [
   "Transcript",
   "Letter",
   "Offer",
+  "Paper",
   "Other",
 ];
 export const accept = ".pdf,.docx,.doc,.odt,.txt,.md,.rtf,.png,.jpg,.jpeg";

@@ -58,7 +58,7 @@ pub fn walled(host: &str) -> Option<&'static str> {
     .map(|(_, name)| *name)
 }
 
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+pub(crate) fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("valid pattern"))
 }
 
@@ -250,7 +250,7 @@ pub fn text_of(html: &str) -> String {
     s.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
-fn clip(s: &str, n: usize) -> String {
+pub(crate) fn clip(s: &str, n: usize) -> String {
     let t = s.trim();
     if t.chars().count() <= n {
         t.to_owned()
@@ -490,7 +490,7 @@ fn is_day(v: &str) -> bool {
     chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok()
 }
 
-fn s(v: &Value) -> String {
+pub(crate) fn s(v: &Value) -> String {
     match v {
         Value::String(x) => x.clone(),
         Value::Number(n) => n.to_string(),
@@ -601,7 +601,7 @@ pub fn lever(json: &str, url: &str, company: &str) -> Result<Fetched> {
     Ok(o.found)
 }
 
-fn title_case(s: &str) -> String {
+pub(crate) fn title_case(s: &str) -> String {
     s.split(['-', '_', ' '])
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -851,7 +851,7 @@ fn is_type(v: &Value, names: &[&str]) -> bool {
     }
 }
 
-fn meta(html: &str, name: &str) -> Option<String> {
+pub(crate) fn meta(html: &str, name: &str) -> Option<String> {
     static META: OnceLock<Regex> = OnceLock::new();
     let r = re(&META, r#"(?is)<meta\s+([^>]*?)/?>"#);
     for c in r.captures_iter(html) {
@@ -1269,7 +1269,24 @@ pub async fn fetch_link(url: String, kind: String) -> std::result::Result<Fetche
 /// Synthetic pages shaped like the real ones, for tests and the UI bridge.
 #[cfg(test)]
 pub fn fixture(url: &str) -> Result<String> {
-    let name = if url.contains("boards-api.greenhouse.io/v1/boards/example-own-site/") {
+    // A watched page without a job list: the first two reads give the page
+    // as it was, later ones the page with one more role.
+    static NP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let name = if url.contains("www.example-nepal.com.np") {
+        if NP.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 { "careers-np-1.html" } else { "careers-np-2.html" }
+    } else if url.contains("careers.example-embed.com") {
+        "careers-embed.html"
+    } else if url.contains("boards-api.greenhouse.io/v1/boards/examplecorp/jobs") && !url.contains("/jobs/") {
+        "gh-list.json"
+    } else if url.contains("api.lever.co/v0/postings/example-co?") {
+        "lever-list.json"
+    } else if url.contains("apply.workable.com/api/v1/widget/accounts/") {
+        "workable-list.json"
+    } else if url.contains("api.smartrecruiters.com/v1/companies/ExampleGroup/postings?") {
+        "sr-list.json"
+    } else if url.contains(".recruitee.com/api/offers") {
+        "recruitee-list.json"
+    } else if url.contains("boards-api.greenhouse.io/v1/boards/example-own-site/") {
         return Err("The page was not found. The posting may have closed.".into());
     } else if url.contains("careers.example-own-site.com") {
         "jsonld-job.html"

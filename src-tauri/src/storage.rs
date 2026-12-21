@@ -5,6 +5,7 @@ const DROPS: &str = include_str!("../migrations/010.sql");
 const COUNTRY: &str = include_str!("../migrations/011.sql");
 const OUTREACH: &str = include_str!("../migrations/012.sql");
 const CVS: &str = include_str!("../migrations/013.sql");
+const WATCH: &str = include_str!("../migrations/014.sql");
 use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
@@ -143,7 +144,7 @@ fn save_with(
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 /// The storage format this build writes.
-const CURRENT: i64 = 13;
+const CURRENT: i64 = 14;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -229,6 +230,41 @@ pub enum Action {
     },
     /// Removes a CV from the list after the page's undo time. Files stay.
     Uncv {
+        id: String,
+    },
+    /// Adds or changes a watched company.
+    Watch {
+        watch: crate::watch::Watch,
+    },
+    /// Stops watching a company after the page's undo time.
+    Unwatch {
+        id: String,
+    },
+    /// Stores what one daily check found.
+    Watched {
+        id: String,
+        outcome: crate::watch::Outcome,
+    },
+    /// New, saved, added or dismissed (hidden, never deleted).
+    RoleState {
+        watch: String,
+        key: String,
+        state: String,
+    },
+    ChangeState {
+        id: String,
+        state: String,
+    },
+    /// Adds or changes a paper review, with an optional new file.
+    Paper {
+        paper: crate::papers::Paper,
+        #[serde(default)]
+        filename: Option<String>,
+        #[serde(default)]
+        encoded: Option<String>,
+    },
+    /// Removes a paper review after the page's undo time. Its file stays.
+    Unpaper {
         id: String,
     },
     TemplatesText {
@@ -418,7 +454,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12,13)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -549,6 +585,20 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             ]);
         }
     }
+    // Watched companies are not tied to records. Papers point at academic
+    // records, so they come after them. An older backup has neither.
+    if version(&tx)? >= 14 {
+        tx.execute_batch("DELETE FROM watch_changes; DELETE FROM watch_roles; DELETE FROM watches; DELETE FROM paper_links; DELETE FROM papers;")?;
+        if version(from)? >= 14 {
+            tables.extend([
+                ("SELECT id,name,url,method,board,keywords,match_all,places,notify,added,checked,status,snapshot,position FROM watches ORDER BY rowid", "INSERT INTO watches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+                ("SELECT watch,key,title,location,url,posted,first_seen,last_seen,state,matched FROM watch_roles ORDER BY rowid", "INSERT INTO watch_roles VALUES(?,?,?,?,?,?,?,?,?,?)"),
+                ("SELECT id,watch,found,added,state FROM watch_changes ORDER BY rowid", "INSERT INTO watch_changes VALUES(?,?,?,?,?)"),
+                ("SELECT id,title,authors,year,venue,link,file,status,rating,summary,ideas,strengths,weaknesses,relevance,questions,notes,added,updated FROM papers ORDER BY rowid", "INSERT INTO papers VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+                ("SELECT paper,record FROM paper_links ORDER BY rowid", "INSERT INTO paper_links VALUES(?,?)"),
+            ]);
+        }
+    }
     for (select, insert) in tables {
         let mut source = from.prepare(select)?;
         let count = source.column_count();
@@ -621,6 +671,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 13 {
             archive.execute_batch(CVS)?;
+        }
+        if version(db)? >= 14 {
+            archive.execute_batch(WATCH)?;
         }
         replace(db, &mut archive)?;
     }
@@ -786,6 +839,7 @@ impl Store {
             tx.execute_batch(COUNTRY)?;
             tx.execute_batch(OUTREACH)?;
             tx.execute_batch(CVS)?;
+            tx.execute_batch(WATCH)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
@@ -833,7 +887,10 @@ impl Store {
             if version(&tx)? == 11 {
                 tx.execute_batch(OUTREACH)?;
             }
-            tx.execute_batch(CVS)?;
+            if version(&tx)? == 12 {
+                tx.execute_batch(CVS)?;
+            }
+            tx.execute_batch(WATCH)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -1009,6 +1066,38 @@ impl Store {
             Action::Uncv { id } => {
                 if !crate::cvs::delete(&tx, &id)? {
                     return Err("CV not found. Reload and try again.".into());
+                }
+                return Ok(tx.commit()?);
+            }
+            Action::Watch { watch } => {
+                crate::watch::save(&tx, watch)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unwatch { id } => {
+                if !crate::watch::delete(&tx, &id)? {
+                    return Err("Company not found. Reload and try again.".into());
+                }
+                return Ok(tx.commit()?);
+            }
+            Action::Watched { id, outcome } => {
+                crate::watch::apply(&tx, &id, outcome)?;
+                return Ok(tx.commit()?);
+            }
+            Action::RoleState { watch, key, state } => {
+                crate::watch::role_state(&tx, &watch, &key, &state)?;
+                return Ok(tx.commit()?);
+            }
+            Action::ChangeState { id, state } => {
+                crate::watch::change_state(&tx, &id, &state)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Paper { paper, filename, encoded } => {
+                crate::papers::save(&tx, paper, filename.zip(encoded))?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unpaper { id } => {
+                if !crate::papers::delete(&tx, &id)? {
+                    return Err("Paper not found. Reload and try again.".into());
                 }
                 return Ok(tx.commit()?);
             }
@@ -1471,6 +1560,8 @@ pub struct Workspace {
     drops: Vec<drops::CvDrop>,
     outreach: outreach::Outreach,
     cvs: crate::cvs::Library,
+    watching: crate::watch::Watching,
+    papers: Vec<crate::papers::Paper>,
 }
 #[tauri::command]
 pub async fn records(
@@ -1485,6 +1576,53 @@ pub async fn records(
     })
     .await
     .map_err(|_| OPEN_ERROR.to_string())?
+}
+
+/// Checks the given watched companies now: downloads without holding the
+/// store, then stores each result. A desktop notification says how many new
+/// roles or changed pages there are, for companies that ask for one.
+pub(crate) fn run_checks(
+    state: &Storage,
+    home: &dyn Fn() -> std::result::Result<Home, String>,
+    ids: &[String],
+    get: &dyn Fn(&str, crate::fetch::Want) -> Result<String>,
+    notify: bool,
+) -> std::result::Result<Workspace, String> {
+    let mut w = dispatch(state, home()?, Action::Load)?;
+    let watches: Vec<crate::watch::Watch> = w.watching.watches.iter().filter(|x| ids.contains(&x.id)).cloned().collect();
+    let mut news = 0;
+    for watch in watches {
+        let before = w.watching.roles.iter().filter(|r| r.watch == watch.id).count() + w.watching.changes.iter().filter(|c| c.watch == watch.id).count();
+        let outcome = crate::watch::check(&watch, get);
+        w = dispatch(state, home()?, Action::Watched { id: watch.id.clone(), outcome })?;
+        let after = w.watching.roles.iter().filter(|r| r.watch == watch.id).count() + w.watching.changes.iter().filter(|c| c.watch == watch.id).count();
+        if watch.notify {
+            news += after.saturating_sub(before);
+        }
+    }
+    if notify && news > 0 {
+        let text = format!("{news} new role{} or page change{} at the companies you watch.", if news == 1 { "" } else { "s" }, if news == 1 { "" } else { "s" });
+        let _ = std::process::Command::new("/usr/bin/notify-send").args(["--app-name=ApplyTrack", "ApplyTrack", &text]).status();
+    }
+    Ok(w)
+}
+
+#[tauri::command]
+pub async fn check_watches(app: tauri::AppHandle, ids: Vec<String>) -> std::result::Result<Workspace, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Storage>();
+        run_checks(&state, &|| home(&app).map_err(|_| OPEN_ERROR.to_string()), &ids, &|u, w| crate::fetch::get(u, w), true)
+    })
+    .await
+    .map_err(|_| OPEN_ERROR.to_string())?
+}
+
+#[tauri::command]
+pub async fn watch_detect(url: String) -> std::result::Result<crate::watch::Detected, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::watch::detect(&url, &|u, w| crate::fetch::get(u, w)).map_err(|e| e.to_string()))
+        .await
+        .map_err(|_| "Reading the link was interrupted.".to_string())?
 }
 
 /// Where records live. Normal desktop use gets one visible master folder.
@@ -1569,7 +1707,7 @@ fn dispatch(
             if !matches!(other, Action::Load) {
                 store.change(other).map_err(|err| {
                     let text = err.to_string();
-                    const PLAIN: [&str; 15] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack"];
+                    const PLAIN: [&str; 29] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack", "Give the company", "Use a web address", "Check the link again", "Too many keywords", "Role not found", "Change not found", "Company not found", "Give the paper", "Choose a reading", "Write the year", "Authors, venue", "Each review", "Paper not found", "Missing record"];
                     if PLAIN.iter().any(|p| text.starts_with(p)) {
                         text
                     } else {
@@ -1604,6 +1742,8 @@ fn dispatch(
         drops: drops::list(&store.db).map_err(|_| OPEN_ERROR)?,
         outreach: outreach::list(&store.db).map_err(|_| OPEN_ERROR)?,
         cvs: crate::cvs::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        watching: crate::watch::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        papers: crate::papers::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
 }
 
@@ -2264,12 +2404,162 @@ mod tests {
             assert_eq!(version(&old)?, 12);
         }
         let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 13);
-        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("before-v13-")).count();
+        assert_eq!(version(&store.db)?, CURRENT);
+        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-"))).count();
         assert_eq!(snapshots, 1);
         let emails = outreach::list(&store.db)?.emails;
         assert_eq!((emails.len(), emails[0].cv.as_str()), (1, ""));
         assert_eq!(crate::cvs::list(&store.db)?, crate::cvs::Library::default());
+        Ok(())
+    }
+
+    #[test]
+    fn format_thirteen_upgrades_to_watches_and_papers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        {
+            let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+            for m in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL, EVENTS, FILES, SERIALS, DROPS, COUNTRY, OUTREACH, CVS] {
+                old.execute_batch(m)?;
+            }
+            old.execute_batch("INSERT INTO cvs VALUES('c1','Data engineering','professional',0);")?;
+            assert_eq!(version(&old)?, 13);
+        }
+        let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 14);
+        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("before-v14-")).count();
+        assert_eq!(snapshots, 1);
+        assert_eq!(crate::cvs::list(&store.db)?.cvs.len(), 1);
+        assert_eq!(crate::watch::list(&store.db)?, crate::watch::Watching::default());
+        assert!(crate::papers::list(&store.db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn watched_companies_find_new_roles_once_and_keep_dismissed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let get = |u: &str, _: crate::fetch::Want| crate::fetch::fixture(u);
+        // A company page that embeds Greenhouse is read as its job list.
+        let d = crate::watch::detect("https://careers.example-embed.com/jobs", &get)?;
+        assert_eq!((d.method.as_str(), d.board.as_str(), d.name.as_str(), d.count), ("greenhouse", "examplecorp", "Example Corp", 4));
+        let w = crate::watch::Watch { name: d.name, url: "https://careers.example-embed.com/jobs".into(), method: d.method, board: d.board, keywords: "data engineer, ML".into(), notify: true, ..Default::default() };
+        store.change(Action::Watch { watch: w.clone() })?;
+        assert!(store.change(Action::Watch { watch: crate::watch::Watch { url: "http://x.example".into(), ..w.clone() } }).is_err());
+        assert!(store.change(Action::Watch { watch: crate::watch::Watch { method: "lever".into(), board: "../x".into(), ..w.clone() } }).is_err());
+        let id = crate::watch::list(&store.db)?.watches[0].id.clone();
+        let check = |store: &mut Store| -> Result<usize> {
+            let watch = crate::watch::list(&store.db)?.watches[0].clone();
+            let outcome = crate::watch::check(&watch, &get);
+            let tx = store.db.transaction()?;
+            let n = crate::watch::apply(&tx, &watch.id, outcome)?;
+            tx.commit()?;
+            Ok(n)
+        };
+        // Senior Data Engineer and Machine Learning Engineer ("ML" is not a word in it, but
+        // "data engineer" is not either): only whole words count.
+        assert_eq!(check(&mut store)?, 1);
+        let roles = crate::watch::list(&store.db)?.roles;
+        assert_eq!(roles.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Senior Data Engineer"]);
+        assert!(crate::watch::list(&store.db)?.watches[0].status.contains("4 open roles"));
+        // The same list again brings nothing new.
+        assert_eq!(check(&mut store)?, 0);
+        // New keywords re-sort the roles already seen, without a download.
+        store.change(Action::Watch { watch: crate::watch::Watch { id: id.clone(), keywords: "engineer".into(), places: "Germany, Remote".into(), ..w.clone() } })?;
+        let titles: Vec<String> = crate::watch::list(&store.db)?.roles.iter().map(|r| r.title.clone()).collect();
+        assert_eq!(titles.len(), 2, "{titles:?}");
+        assert!(!titles.contains(&"Account Executive".to_owned()));
+        let key = crate::watch::list(&store.db)?.roles[0].key.clone();
+        store.change(Action::RoleState { watch: id.clone(), key: key.clone(), state: "dismissed".into() })?;
+        assert!(store.change(Action::RoleState { watch: id.clone(), key: key.clone(), state: "gone".into() }).is_err());
+        assert_eq!(check(&mut store)?, 0);
+        assert_eq!(crate::watch::list(&store.db)?.roles.iter().find(|r| r.key == key).unwrap().state, "dismissed");
+        // A failed download is reported, not fatal.
+        store.change(Action::Watched { id: id.clone(), outcome: crate::watch::Outcome::Failed { message: "The site took too long to answer.".into() } })?;
+        assert!(crate::watch::list(&store.db)?.watches[0].status.starts_with("Last check failed"));
+        // Backup and restore keep the companies and what was seen.
+        let archive = dir.path().join("watch.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let other_dir = tempfile::tempdir()?;
+        let mut other = Store::open(other_dir.path().into(), |_| Ok("synthetic".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        assert_eq!(crate::watch::list(&other.db)?, crate::watch::list(&store.db)?);
+        store.change(Action::Unwatch { id: id.clone() })?;
+        assert!(crate::watch::list(&store.db)?.roles.is_empty());
+        assert!(store.change(Action::Unwatch { id }).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_list_reader_and_page_changes() -> Result<()> {
+        let get = |u: &str, _: crate::fetch::Want| crate::fetch::fixture(u);
+        let one = |m: &str, b: &str| crate::watch::roles(m, b, &get).unwrap();
+        let (l, n) = one("lever", "example-co");
+        assert_eq!((l.len(), l[0].location.as_str(), l[0].posted.as_str(), n.as_str()), (2, "Munich, Germany", "2025-12-15", "Example Co"));
+        let (a, _) = one("ashby", "demoai");
+        assert_eq!(a.iter().map(|r| r.location.as_str()).collect::<Vec<_>>(), ["Remote", "San Francisco"]);
+        let (w, n) = one("workable", "example-robotics");
+        assert_eq!((w[0].location.as_str(), w[0].key.as_str(), n.as_str()), ("Lyon, France, Remote", "AB12CD34EF", "Example Robotics"));
+        let (s, n) = one("smartrecruiters", "ExampleGroup");
+        assert_eq!((s[0].location.as_str(), s[0].url.as_str(), n.as_str()), ("Stuttgart, Germany", "https://jobs.smartrecruiters.com/ExampleGroup/744000000000001", "Example Group"));
+        let (p, n) = one("personio", "example-data.jobs.personio.de");
+        assert_eq!((p.len(), p[1].url.as_str(), n.as_str()), (2, "https://example-data.jobs.personio.de/job/222222", "Example Data GmbH"));
+        let (r, _) = one("recruitee", "example-fintech");
+        assert_eq!((r[0].location.as_str(), r[0].posted.as_str()), ("Amsterdam, Netherlands, Remote", "2026-12-14"));
+        // A Nepali career page with no list: the first read is kept, the next
+        // shows only the new role, not the changed counters.
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let url = "https://www.example-nepal.com.np/careers";
+        let d = crate::watch::detect(url, &get)?;
+        assert_eq!((d.method.as_str(), d.name.as_str()), ("page", "Careers Example Tech"));
+        store.change(Action::Watch { watch: crate::watch::Watch { name: "Example Tech Nepal".into(), url: url.into(), method: "page".into(), ..Default::default() } })?;
+        let watch = crate::watch::list(&store.db)?.watches[0].clone();
+        for _ in 0..2 {
+            let outcome = crate::watch::check(&watch, &get);
+            store.change(Action::Watched { id: watch.id.clone(), outcome })?;
+        }
+        let changes = crate::watch::list(&store.db)?.changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].added, "Junior Data Engineer (Kathmandu)");
+        store.change(Action::ChangeState { id: changes[0].id.clone(), state: "seen".into() })?;
+        assert!(crate::watch::detect("https://www.linkedin.com/company/x/jobs", &get).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn paper_reviews_link_professors_and_keep_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        store.db.execute_batch(r#"INSERT INTO academics VALUES('00000000-0000-4000-8000-0000000000f1','Professor','Dr. Ada Example','Ready','{"fields":{},"checklist":[],"contacts":[],"recommenders":[],"resources":[]}',0);
+            INSERT INTO academics VALUES('00000000-0000-4000-8000-0000000000f2','Professor','Prof. Ben Sample','Ready','{"fields":{},"checklist":[],"contacts":[],"recommenders":[],"resources":[]}',0);"#)?;
+        let paper = crate::papers::Paper { title: "Graphs for Good".into(), authors: "A. Example, B. Sample".into(), year: "2025".into(), status: "reading".into(), rating: 4, summary: "A synthetic summary.".into(), records: vec!["00000000-0000-4000-8000-0000000000f1".into(), "00000000-0000-4000-8000-0000000000f2".into()], ..Default::default() };
+        store.change(Action::Paper { paper: paper.clone(), filename: Some("graphs.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic paper")) })?;
+        assert!(store.change(Action::Paper { paper: crate::papers::Paper { year: "25".into(), ..paper.clone() }, filename: None, encoded: None }).is_err());
+        assert!(store.change(Action::Paper { paper: crate::papers::Paper { rating: 9, ..paper.clone() }, filename: None, encoded: None }).is_err());
+        assert!(store.change(Action::Paper { paper: crate::papers::Paper { records: vec!["nobody".into()], ..paper.clone() }, filename: None, encoded: None }).is_err());
+        let saved = crate::papers::list(&store.db)?;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].records, ["00000000-0000-4000-8000-0000000000f1", "00000000-0000-4000-8000-0000000000f2"]);
+        let docs = organizer::documents(&store.db, Path::new("/nonexistent"))?;
+        let doc = docs.iter().find(|d| d.digest == saved[0].file).unwrap();
+        assert_eq!(doc.category, "Paper");
+        assert_eq!(doc.links.len(), 2);
+        // Editing keeps the file and moves the links.
+        store.change(Action::Paper { paper: crate::papers::Paper { status: "done".into(), records: vec!["00000000-0000-4000-8000-0000000000f2".into()], ..saved[0].clone() }, filename: None, encoded: None })?;
+        let edited = crate::papers::list(&store.db)?;
+        assert_eq!((edited[0].status.as_str(), edited[0].records.len(), edited[0].file == saved[0].file), ("done", 1, true));
+        // Deleting a professor for good unlinks the paper; the review stays.
+        store.db.execute_batch("DELETE FROM document_links WHERE target='00000000-0000-4000-8000-0000000000f2'; DELETE FROM academics WHERE id='00000000-0000-4000-8000-0000000000f2';")?;
+        assert!(crate::papers::list(&store.db)?[0].records.is_empty());
+        let archive = dir.path().join("papers.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let other_dir = tempfile::tempdir()?;
+        let mut other = Store::open(other_dir.path().into(), |_| Ok("synthetic".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        assert_eq!(crate::papers::list(&other.db)?, crate::papers::list(&store.db)?);
+        store.change(Action::Unpaper { id: edited[0].id.clone() })?;
+        assert!(crate::papers::list(&store.db)?.is_empty());
+        assert!(organizer::documents(&store.db, Path::new("/nonexistent"))?.iter().any(|d| d.category == "Paper"));
         Ok(())
     }
 
@@ -2726,6 +3016,16 @@ pub(crate) fn bridge_call(
                 serde_json::to_value(crate::gmail::status(state)?).map_err(|e| e.to_string())
             }
             "background_mode" => Ok(serde_json::Value::Bool(false)),
+            "watch_detect" => {
+                let url = args["url"].as_str().unwrap_or_default();
+                let found = crate::watch::detect(url, &|u, _| crate::fetch::fixture(u)).map_err(|e| e.to_string())?;
+                serde_json::to_value(found).map_err(|e| e.to_string())
+            }
+            "check_watches" => {
+                let ids: Vec<String> = serde_json::from_value(args["ids"].clone()).map_err(|e| e.to_string())?;
+                let w = run_checks(state, &|| Ok(home()), &ids, &|u, _| crate::fetch::fixture(u), false)?;
+                serde_json::to_value(w).map_err(|e| e.to_string())
+            }
             "fetch_link" => {
                 let url = args["url"].as_str().unwrap_or_default();
                 let kind = args["kind"].as_str().unwrap_or_default();

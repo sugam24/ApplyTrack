@@ -1,0 +1,6 @@
+{"jobs":[
+{"absolute_url":"https://job-boards.greenhouse.io/examplecorp/jobs/4000000001","location":{"name":"Berlin, Germany"},"id":4000000001,"updated_at":"2026-12-18T10:00:00-05:00","requisition_id":"R-1","title":"Senior Data Engineer","company_name":"Example Corp","first_published":"2026-12-15T09:00:00-05:00"},
+{"absolute_url":"https://job-boards.greenhouse.io/examplecorp/jobs/4000000002","location":{"name":"Remote, Europe"},"id":4000000002,"updated_at":"2026-12-19T10:00:00-05:00","requisition_id":"R-2","title":"Machine Learning Engineer","company_name":"Example Corp","first_published":"2026-12-19T09:00:00-05:00"},
+{"absolute_url":"https://job-boards.greenhouse.io/examplecorp/jobs/4000000003","location":{"name":"Austin, TX"},"id":4000000003,"updated_at":"2026-12-10T10:00:00-05:00","requisition_id":"R-3","title":"Account Executive","company_name":"Example Corp","first_published":"2026-12-01T09:00:00-05:00"},
+{"absolute_url":"https://job-boards.greenhouse.io/examplecorp/jobs/4000000004","location":{"name":"Berlin, Germany"},"id":4000000004,"updated_at":"2026-12-12T10:00:00-05:00","requisition_id":"R-4","title":"HTML Email Developer","company_name":"Example Corp","first_published":"2026-12-11T09:00:00-05:00"}
+],"meta":{"total":4}}
