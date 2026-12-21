@@ -462,8 +462,11 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
         ));
     }
     if version(&tx)? >= 12 {
-        tx.execute_batch("DELETE FROM emails; DELETE FROM saved_links; DELETE FROM templates; DELETE FROM template_categories;")?;
+        // Templates are not tied to records: an older backup has none, so the
+        // ones written here stay. Sent emails and saved links follow the backup.
+        tx.execute_batch("DELETE FROM emails; DELETE FROM saved_links;")?;
         if version(from)? >= 12 {
+            tx.execute_batch("DELETE FROM templates; DELETE FROM template_categories;")?;
             tables.extend([
                 ("SELECT id,track,name,position FROM template_categories ORDER BY rowid", "INSERT INTO template_categories VALUES(?,?,?,?)"),
                 ("SELECT id,category,name,subject,body,follow_up,position FROM templates ORDER BY rowid", "INSERT INTO templates VALUES(?,?,?,?,?,?,?)"),

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Bookmark, Plus } from "lucide-react";
 import { LinkOut, Tag, useApp, webAddress } from "../app/context";
-import { Chips, DateField, Field, Menu, Modal, Segmented, todayIso } from "../ui/controls";
+import { Chips, DateField, Field, Menu, Modal, Segmented, niceDate, todayIso } from "../ui/controls";
 import { Due } from "./Academics";
 import { academicTag, jobTag } from "./status";
 import type { SavedLink } from "./mail";
@@ -56,7 +56,7 @@ export default function SavedLinksPage() {
                 <div className="main">
                   <LinkOut url={l.url}>{prettyLink(l.url)}</LinkOut>
                   {l.note && <p>{l.note}</p>}
-                  <small className="muted">Saved {l.added}</small>
+                  <small className="muted">Saved {niceDate(l.added)}</small>
                 </div>
                 <div className="when">{l.apply_by ? <>Apply by <Due date={l.apply_by} /></> : <span className="muted">No apply-by date</span>}</div>
                 <div className="acts">
@@ -147,7 +147,7 @@ export function LinkForm({ link, onClose }: { link: SavedLink | null; onClose: (
     const url = webAddress(String(data.get("url") ?? "").trim());
     if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(url)) return report("Paste the full link, starting with https://");
     const twin = app.outreach.links.find((l) => l.id !== link.id && l.url === url);
-    if (twin && !problem.startsWith("Already")) return report("Already saved on " + twin.added + ". Save again to keep both.");
+    if (twin && !problem.startsWith("Already")) return report("Already saved on " + niceDate(twin.added) + ". Save again to keep both.");
     const ok = await app.run({
       kind: "Keep",
       link: { ...link, kind, url, note: String(data.get("note") ?? "").trim(), apply_by: applyBy, added: link.added || todayIso() },

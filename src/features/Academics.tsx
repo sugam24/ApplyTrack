@@ -514,7 +514,9 @@ function EmailMany({ open, people, onClose }: { open: boolean; people: Academic[
   );
 }
 
-export function Due({ date }: { date: string }) {
+export function Due({ date: value }: { date: string }) {
+  // Timed deadlines ("2027-01-15 23:59 America/New_York") count on the person's own day.
+  const date = localDay(value);
   const days = Math.round((Date.parse(date) - Date.parse(todayIso())) / 86400000);
   return (
     <span className={"due" + (days < 0 ? " past" : days <= 7 ? " soon" : "")}>

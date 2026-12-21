@@ -3723,3 +3723,23 @@ small.approx {
     grid-template-columns: 1fr;
   }
 }
+.catrow > button.icon {
+  flex: none;
+}
+.recordform > .grid + .grid,
+.recordform > .grid + .holes,
+.recordform > .holes + .attachrow {
+  margin-top: 16px;
+}
+.sechead > :not(h3) {
+  flex: 0 1 340px;
+  min-width: 0;
+}
+.formsec > .inline {
+  margin-top: 10px;
+}
+.formsec > .inline > input {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 0;
+}

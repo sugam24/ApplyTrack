@@ -50,3 +50,12 @@ it("maps different headers and rejects invalid records", () => {
   expect(validate({ ...job, date: "2025-02-29" })).toBeTruthy();
   expect(() => readCsv("company,title\nshort")).toThrow();
 });
+
+it("accepts a deadline with a time and time zone", () => {
+  const withDeadline = (deadline: string) => validate({ ...job, details: { ...job.details, deadline } });
+  expect(withDeadline("2027-01-15")).toBe("");
+  expect(withDeadline("2027-01-15 23:59 America/New_York")).toBe("");
+  expect(withDeadline("2027-01-15 23:59 America/Argentina/Buenos_Aires")).toBe("");
+  expect(withDeadline("2027-02-30 23:59 Europe/Berlin")).toBeTruthy();
+  expect(withDeadline("2027-01-15 tomorrow")).toBeTruthy();
+});

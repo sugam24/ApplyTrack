@@ -121,7 +121,11 @@ export function validate(d: Draft) {
     return "Use an HTTP or HTTPS company website, such as https://example.com";
   if (Object.values(d.details).some((v) => v.length > 50000))
     return "Detail exceeds 50,000 characters";
-  for (const date of [d.date, d.details.deadline, d.details.followUp]) {
+  // A deadline may carry a time and zone: "2027-01-15 23:59 America/New_York".
+  const deadline = d.details.deadline;
+  if (deadline && !/^\d{4}-\d\d-\d\d( \d\d:\d\d [A-Za-z_]+(\/[A-Za-z0-9_+-]+)*)?$/.test(deadline))
+    return "Use valid YYYY-MM-DD dates";
+  for (const date of [d.date, deadline?.slice(0, 10), d.details.followUp]) {
     if (
       date &&
       (!/^\d{4}-\d\d-\d\d$/.test(date) ||
