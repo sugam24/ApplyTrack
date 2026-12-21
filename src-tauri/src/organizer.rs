@@ -32,6 +32,34 @@ pub struct Plan {
     /// The person's own values for email placeholders, such as my_name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholders: Option<BTreeMap<String, String>>,
+    /// The weekly summary: when to be reminded and when a record counts as quiet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<Weekly>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Weekly {
+    /// Desktop notification once a week (opt-in).
+    #[serde(default)]
+    pub notify: bool,
+    /// 0 = Sunday … 6 = Saturday.
+    #[serde(default)]
+    pub day: u8,
+    /// Local time, HH:MM.
+    #[serde(default = "evening")]
+    pub time: String,
+    /// Days without a reply before a sent application needs a follow-up.
+    #[serde(default = "quiet")]
+    pub quiet: u32,
+    /// The week last notified, such as 2026-12-20, kept by ApplyTrack.
+    #[serde(default)]
+    pub last: String,
+}
+fn evening() -> String {
+    "18:00".into()
+}
+fn quiet() -> u32 {
+    14
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,6 +138,11 @@ impl Plan {
         if let Some(items) = &self.checklist {
             if items.len() > 100 || items.iter().any(|i| i.trim().is_empty() || i.len() > 200) {
                 return Err("Invalid checklist".into());
+            }
+        }
+        if let Some(w) = &self.weekly {
+            if w.day > 6 || w.quiet == 0 || w.quiet > 365 || w.last.len() > 20 || chrono::NaiveTime::parse_from_str(&w.time, "%H:%M").is_err() {
+                return Err("Weekly summary settings are not valid.".into());
             }
         }
         if let Some(values) = &self.placeholders {
@@ -201,6 +234,23 @@ pub fn notify(db: &Connection, ids: Vec<String>) -> Result<()> {
         return Err("Notifications unavailable".into());
     }
     p.notified.extend(ids);
+    p.save(db)
+}
+
+/// Shows the weekly summary notification once for `week`.
+pub fn weekly(db: &Connection, week: String, text: String) -> Result<()> {
+    let mut p = plan(db)?;
+    let Some(w) = p.weekly.as_mut() else {
+        return Ok(());
+    };
+    if !w.notify || w.last == week || week.len() > 20 || text.is_empty() || text.len() > 300 {
+        return Ok(());
+    }
+    let status = Command::new("/usr/bin/notify-send").args(["--app-name=ApplyTrack", "ApplyTrack · your week", &text]).status()?;
+    if !status.success() {
+        return Err("Weekly notification failed. Check notification settings and libnotify-bin.".into());
+    }
+    w.last = week;
     p.save(db)
 }
 

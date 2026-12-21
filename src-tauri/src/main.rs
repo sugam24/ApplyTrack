@@ -1,5 +1,6 @@
 mod academic;
 mod cvs;
+mod letters;
 mod papers;
 mod watch;
 mod desktop;

@@ -5,7 +5,7 @@ root=$(mktemp -d /tmp/applytrack-upgrade.XXXXXXXX)
 tests=$(realpath "${3:?Provide the compiled Rust test executable}")
 # Optional fourth argument: previous (from the last storage format, such as
 # 1.5.2 to 1.6.0) or same-schema (for example 1.0.0-rc.1 to 1.0.0).
-current=14
+current=15
 mode=${4:-schema-5}
 case $mode in
   schema-5) from=5 marker="before-v$current-*.db" ;;

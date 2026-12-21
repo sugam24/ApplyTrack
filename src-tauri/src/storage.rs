@@ -6,6 +6,7 @@ const COUNTRY: &str = include_str!("../migrations/011.sql");
 const OUTREACH: &str = include_str!("../migrations/012.sql");
 const CVS: &str = include_str!("../migrations/013.sql");
 const WATCH: &str = include_str!("../migrations/014.sql");
+const LETTERS: &str = include_str!("../migrations/015.sql");
 use crate::drops;
 const GMAIL: &str = include_str!("../migrations/006.sql");
 use crate::privacy;
@@ -144,7 +145,7 @@ fn save_with(
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SCHEMA: &str = include_str!("../migrations/001.sql");
 /// The storage format this build writes.
-const CURRENT: i64 = 14;
+const CURRENT: i64 = 15;
 const KEY_ERROR:&str="Unlock Linux Secret Service and retry. If the original key is lost, restore a portable backup in a clean profile.";
 const OPEN_ERROR:&str="Cannot open your records. Check that the ApplyTrack folder in Documents is available and not full. Your files are left untouched.";
 
@@ -192,6 +193,8 @@ pub enum Action {
         checklist: Option<Vec<String>>,
         #[serde(default)]
         placeholders: Option<BTreeMap<String, String>>,
+        #[serde(default)]
+        weekly: Option<organizer::Weekly>,
     },
     Category {
         category: outreach::Category,
@@ -266,6 +269,41 @@ pub enum Action {
     /// Removes a paper review after the page's undo time. Its file stays.
     Unpaper {
         id: String,
+    },
+    /// Adds or changes a letter; new text or a file may make a new version.
+    Letter {
+        letter: crate::letters::Letter,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        filename: Option<String>,
+        #[serde(default)]
+        encoded: Option<String>,
+    },
+    /// Marks a letter version as sent with the application ("" clears it).
+    LetterSubmitted {
+        version: String,
+        date: String,
+    },
+    LetterCurrent {
+        version: String,
+    },
+    /// A new letter for a record, copied from another letter as a draft.
+    LetterFrom {
+        from: String,
+        record: String,
+        /// Another kind for the copy, such as a motivation letter made from an SOP.
+        #[serde(default)]
+        letter_kind: String,
+    },
+    /// Removes a letter and its versions after the page's undo time. Files stay.
+    Unletter {
+        id: String,
+    },
+    /// The weekly summary notification, once per week.
+    Weekly {
+        week: String,
+        text: String,
     },
     TemplatesText {
         text: String,
@@ -454,7 +492,7 @@ fn version(db: &Connection) -> rusqlite::Result<i64> {
 fn verify(db: &Connection) -> Result<()> {
     let valid: bool = db.query_row(
         "SELECT (SELECT application_id FROM pragma_application_id)=1096045131
-      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14)
+      AND (SELECT user_version FROM pragma_user_version) IN (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15)
       AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
         [],
         |r| r.get(0),
@@ -599,6 +637,16 @@ fn replace(from: &Connection, to: &mut Connection) -> Result<()> {
             ]);
         }
     }
+    // Letters point at academic records too.
+    if version(&tx)? >= 15 {
+        tx.execute_batch("DELETE FROM letter_versions; DELETE FROM letters;")?;
+        if version(from)? >= 15 {
+            tables.extend([
+                ("SELECT id,record,kind,status,word_limit,added,position FROM letters ORDER BY rowid", "INSERT INTO letters VALUES(?,?,?,?,?,?,?)"),
+                ("SELECT id,letter,file,text,added,submitted,note FROM letter_versions ORDER BY rowid", "INSERT INTO letter_versions VALUES(?,?,?,?,?,?,?)"),
+            ]);
+        }
+    }
     for (select, insert) in tables {
         let mut source = from.prepare(select)?;
         let count = source.column_count();
@@ -674,6 +722,9 @@ fn snapshot(db: &Connection, path: &Path, key: &str) -> Result<()> {
         }
         if version(db)? >= 14 {
             archive.execute_batch(WATCH)?;
+        }
+        if version(db)? >= 15 {
+            archive.execute_batch(LETTERS)?;
         }
         replace(db, &mut archive)?;
     }
@@ -840,6 +891,7 @@ impl Store {
             tx.execute_batch(OUTREACH)?;
             tx.execute_batch(CVS)?;
             tx.execute_batch(WATCH)?;
+            tx.execute_batch(LETTERS)?;
             tx.commit()?;
             drop(new);
             tmp.persist_noclobber(&path)?;
@@ -890,7 +942,10 @@ impl Store {
             if version(&tx)? == 12 {
                 tx.execute_batch(CVS)?;
             }
-            tx.execute_batch(WATCH)?;
+            if version(&tx)? == 13 {
+                tx.execute_batch(WATCH)?;
+            }
+            tx.execute_batch(LETTERS)?;
             verify(&tx)?;
             tx.commit()?;
         }
@@ -1018,7 +1073,7 @@ impl Store {
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
             }
-            Action::Preferences { currency, checklist, placeholders } => {
+            Action::Preferences { currency, checklist, placeholders, weekly } => {
                 let mut plan = organizer::plan(&tx)?;
                 if currency.is_some() {
                     plan.currency = currency;
@@ -1028,6 +1083,11 @@ impl Store {
                 }
                 if placeholders.is_some() {
                     plan.placeholders = placeholders;
+                }
+                if let Some(mut w) = weekly {
+                    // The last week notified is kept by ApplyTrack, not the page.
+                    w.last = plan.weekly.as_ref().map(|x| x.last.clone()).unwrap_or_default();
+                    plan.weekly = Some(w);
                 }
                 plan.save(&tx)?;
                 return Ok(tx.commit()?);
@@ -1099,6 +1159,32 @@ impl Store {
                 if !crate::papers::delete(&tx, &id)? {
                     return Err("Paper not found. Reload and try again.".into());
                 }
+                return Ok(tx.commit()?);
+            }
+            Action::Letter { letter, text, filename, encoded } => {
+                crate::letters::save(&tx, letter, text, filename.zip(encoded))?;
+                return Ok(tx.commit()?);
+            }
+            Action::LetterSubmitted { version, date } => {
+                crate::letters::submit(&tx, &version, &date)?;
+                return Ok(tx.commit()?);
+            }
+            Action::LetterCurrent { version } => {
+                crate::letters::make_current(&tx, &version)?;
+                return Ok(tx.commit()?);
+            }
+            Action::LetterFrom { from, record, letter_kind } => {
+                crate::letters::start_from(&tx, &from, &record, &letter_kind)?;
+                return Ok(tx.commit()?);
+            }
+            Action::Unletter { id } => {
+                if !crate::letters::delete(&tx, &id)? {
+                    return Err("Letter not found. Reload and try again.".into());
+                }
+                return Ok(tx.commit()?);
+            }
+            Action::Weekly { week, text } => {
+                organizer::weekly(&tx, week, text)?;
                 return Ok(tx.commit()?);
             }
             Action::TemplatesText { text } => {
@@ -1562,6 +1648,7 @@ pub struct Workspace {
     cvs: crate::cvs::Library,
     watching: crate::watch::Watching,
     papers: Vec<crate::papers::Paper>,
+    letters: Vec<crate::letters::Letter>,
 }
 #[tauri::command]
 pub async fn records(
@@ -1707,7 +1794,7 @@ fn dispatch(
             if !matches!(other, Action::Load) {
                 store.change(other).map_err(|err| {
                     let text = err.to_string();
-                    const PLAIN: [&str; 29] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack", "Give the company", "Use a web address", "Check the link again", "Too many keywords", "Role not found", "Change not found", "Company not found", "Give the paper", "Choose a reading", "Write the year", "Authors, venue", "Each review", "Paper not found", "Missing record"];
+                    const PLAIN: [&str; 35] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack", "Give the company", "Use a web address", "Check the link again", "Too many keywords", "Role not found", "Change not found", "Company not found", "Give the paper", "Choose a reading", "Write the year", "Authors, venue", "Each review", "Paper not found", "Missing record", "Write a word limit", "Letter text", "This record already", "Letter not found", "That letter", "Weekly "];
                     if PLAIN.iter().any(|p| text.starts_with(p)) {
                         text
                     } else {
@@ -1744,6 +1831,7 @@ fn dispatch(
         cvs: crate::cvs::list(&store.db).map_err(|_| OPEN_ERROR)?,
         watching: crate::watch::list(&store.db).map_err(|_| OPEN_ERROR)?,
         papers: crate::papers::list(&store.db).map_err(|_| OPEN_ERROR)?,
+        letters: crate::letters::list(&store.db).map_err(|_| OPEN_ERROR)?,
     })
 }
 
@@ -2425,8 +2513,8 @@ mod tests {
             assert_eq!(version(&old)?, 13);
         }
         let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
-        assert_eq!(version(&store.db)?, 14);
-        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("before-v14-")).count();
+        assert_eq!(version(&store.db)?, CURRENT);
+        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("before-v{CURRENT}-"))).count();
         assert_eq!(snapshots, 1);
         assert_eq!(crate::cvs::list(&store.db)?.cvs.len(), 1);
         assert_eq!(crate::watch::list(&store.db)?, crate::watch::Watching::default());
@@ -2568,6 +2656,93 @@ mod tests {
     }
 
     #[test]
+    fn format_fourteen_upgrades_to_letters_and_keeps_papers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        {
+            let old = connect(&dir.path().join("jobs.db"), "synthetic", false)?;
+            for m in [SCHEMA, DETAILS, ACADEMICS, ORGANIZER, PRIVACY, GMAIL, EVENTS, FILES, SERIALS, DROPS, COUNTRY, OUTREACH, CVS, WATCH] {
+                old.execute_batch(m)?;
+            }
+            old.execute_batch("INSERT INTO papers(id,title,status,rating,added,updated) VALUES('p1','Graphs for Good','done',4,'2026-12-01','2026-12-01');")?;
+            assert_eq!(version(&old)?, 14);
+        }
+        let store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        assert_eq!(version(&store.db)?, 15);
+        let snapshots = fs::read_dir(dir.path())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with("before-v15-")).count();
+        assert_eq!(snapshots, 1);
+        assert_eq!(crate::papers::list(&store.db)?.len(), 1);
+        assert!(crate::letters::list(&store.db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn letters_keep_versions_lock_submitted_and_restore() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let body = r#"{"fields":{},"checklist":[],"contacts":[],"recommenders":[],"resources":[]}"#;
+        let (tu, esu) = ("00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2");
+        store.db.execute("INSERT INTO academics VALUES(?,'Professor','Dr. Ada, TU Example','Ready',?,0)", params![tu, body])?;
+        store.db.execute("INSERT INTO academics VALUES(?,'Professor','Prof. Ben, Example State','Ready',?,0)", params![esu, body])?;
+        let sop = crate::letters::Letter { record: tu.into(), kind: "Statement of purpose".into(), status: "draft".into(), word_limit: 1000, ..Default::default() };
+        let letter = |text: Option<&str>, file: Option<&str>| Action::Letter { letter: sop.clone(), text: text.map(Into::into), filename: file.map(|_| "sop.pdf".into()), encoded: file.map(|f| BASE64_STANDARD.encode(f)) };
+        store.change(letter(Some("First draft about data."), None))?;
+        let id = crate::letters::list(&store.db)?[0].id.clone();
+        let with_id = |l: crate::letters::Letter| crate::letters::Letter { id: id.clone(), ..l };
+        // Typing into an unsubmitted draft updates it; a file makes a new version.
+        store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Second draft about data.".into()), filename: None, encoded: None })?;
+        assert_eq!(crate::letters::list(&store.db)?[0].versions.len(), 1);
+        store.change(Action::Letter { letter: with_id(sop.clone()), text: None, filename: Some("sop.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic sop v2")) })?;
+        let l = crate::letters::list(&store.db)?.remove(0);
+        assert_eq!(l.versions.len(), 2);
+        assert_eq!(l.versions[0].text, "Second draft about data.");
+        assert!(!l.versions[0].file.is_empty());
+        assert!(store.change(Action::Letter { letter: with_id(sop.clone()), text: None, filename: Some("sop.pdf".into()), encoded: Some(BASE64_STANDARD.encode("%PDF synthetic sop v2")) }).is_err());
+        // The same kind twice on one record is refused.
+        assert!(store.change(Action::Letter { letter: crate::letters::Letter { kind: "statement of PURPOSE".into(), ..sop.clone() }, text: None, filename: None, encoded: None }).is_err());
+        assert!(store.change(Action::Letter { letter: crate::letters::Letter { word_limit: -1, ..with_id(sop.clone()) }, text: None, filename: None, encoded: None }).is_err());
+        // Submitted versions are never changed: new text makes a new version.
+        let sent = l.versions[0].id.clone();
+        assert!(store.change(Action::LetterSubmitted { version: sent.clone(), date: "21/12/2026".into() }).is_err());
+        store.change(Action::LetterSubmitted { version: sent.clone(), date: "2026-12-21".into() })?;
+        store.change(Action::Letter { letter: with_id(sop.clone()), text: Some("Third, after submitting.".into()), filename: None, encoded: None })?;
+        let l = crate::letters::list(&store.db)?.remove(0);
+        assert_eq!(l.versions.len(), 3);
+        let old = l.versions.iter().find(|v| v.id == sent).unwrap();
+        assert_eq!((old.text.as_str(), old.submitted.as_str()), ("Second draft about data.", "2026-12-21"));
+        assert_eq!(l.versions[0].file, old.file, "the file goes on to the new version");
+        store.change(Action::LetterCurrent { version: sent.clone() })?;
+        assert_eq!(crate::letters::list(&store.db)?[0].versions[0].id, sent);
+        // Start from: a draft for another program.
+        store.change(Action::LetterFrom { from: id.clone(), record: esu.into(), letter_kind: "Motivation letter".into() })?;
+        let copy = crate::letters::list(&store.db)?.into_iter().find(|x| x.record == esu).unwrap();
+        assert_eq!((copy.kind.as_str(), copy.status.as_str(), copy.word_limit, copy.versions.len()), ("Motivation letter", "draft", 1000, 1));
+        assert!(copy.versions[0].note.contains("TU Example"));
+        assert!(copy.versions[0].submitted.is_empty());
+        let docs = organizer::documents(&store.db, Path::new("/nonexistent"))?;
+        let doc = docs.iter().find(|d| d.digest == copy.versions[0].file).unwrap();
+        assert_eq!(doc.category, "Statement of purpose");
+        assert_eq!(doc.links.len(), 2);
+        // Backup and restore keep letters and every version.
+        let archive = dir.path().join("letters.db");
+        snapshot(&store.db, &archive, "synthetic")?;
+        let other_dir = tempfile::tempdir()?;
+        let mut other = Store::open(other_dir.path().into(), |_| Ok("synthetic".into()))?;
+        other.restore(&connect(&archive, "synthetic", true)?)?;
+        assert_eq!(crate::letters::list(&other.db)?, crate::letters::list(&store.db)?);
+        store.change(Action::Unletter { id: id.clone() })?;
+        assert!(store.change(Action::Unletter { id }).is_err());
+        assert_eq!(crate::letters::list(&store.db)?.len(), 1);
+        assert!(organizer::documents(&store.db, Path::new("/nonexistent"))?.iter().any(|d| d.category == "Statement of purpose"));
+        // Weekly settings: checked, and the notification is skipped when off.
+        let weekly = organizer::Weekly { notify: false, day: 0, time: "18:00".into(), quiet: 14, last: String::new() };
+        store.change(Action::Preferences { currency: None, checklist: None, placeholders: None, weekly: Some(weekly.clone()) })?;
+        assert!(store.change(Action::Preferences { currency: None, checklist: None, placeholders: None, weekly: Some(organizer::Weekly { time: "25:00".into(), ..weekly.clone() }) }).is_err());
+        store.change(Action::Weekly { week: "2026-12-20".into(), text: "2 sent".into() })?;
+        assert_eq!(organizer::plan(&store.db)?.weekly.unwrap().last, "");
+        Ok(())
+    }
+
+    #[test]
     fn cv_versions_are_kept_replaced_and_restored() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
@@ -2668,8 +2843,8 @@ mod tests {
         store.change(Action::Keep { link: outreach::SavedLink { id: String::new(), kind: "job".into(), url: "https://jobs.example.test/1".into(), note: "Looks good".into(), apply_by: "2027-01-15".into(), added: String::new(), record: String::new() } })?;
         assert!(store.change(Action::Keep { link: outreach::SavedLink { id: String::new(), kind: "job".into(), url: "file:///etc/passwd".into(), note: String::new(), apply_by: String::new(), added: String::new(), record: String::new() } }).is_err());
         // Settings: home currency, checklist and placeholder values.
-        store.change(Action::Preferences { currency: Some("NPR".into()), checklist: Some(vec!["CV".into(), "VPD".into()]), placeholders: Some(BTreeMap::from([("my_name".into(), "Synthetic Person".into())])) })?;
-        assert!(store.change(Action::Preferences { currency: Some("npr".into()), checklist: None, placeholders: None }).is_err());
+        store.change(Action::Preferences { currency: Some("NPR".into()), checklist: Some(vec!["CV".into(), "VPD".into()]), placeholders: Some(BTreeMap::from([("my_name".into(), "Synthetic Person".into())])), weekly: None })?;
+        assert!(store.change(Action::Preferences { currency: Some("npr".into()), checklist: None, placeholders: None, weekly: None }).is_err());
         assert_eq!(organizer::plan(&store.db)?.currency.as_deref(), Some("NPR"));
         // Timed deadlines are accepted with a real time zone only.
         let mut timed = sample();
