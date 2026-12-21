@@ -6,6 +6,7 @@ import {
   FileUp,
   Globe,
   Inbox,
+  Mail,
   Pencil,
   Plus,
   Search,
@@ -58,6 +59,11 @@ import {
   todayIso,
 } from "../ui/controls";
 import { blank } from "./Planner";
+import LinkFill, { type Fetched } from "./LinkFill";
+import { DeadlineField, When } from "../ui/when";
+import { EmailLog } from "./EmailLog";
+import { Approx } from "./Approx";
+import type { SavedLink } from "./mail";
 import { ProTabs } from "./Drops";
 import { KeywordSearch, matchKeywords, noKeywords, since, useRemembered, type Keywords } from "../ui/filters";
 
@@ -154,6 +160,9 @@ export default function JobsPage({ preset }: { preset: Preset }) {
           value={kw}
           onChange={(k) => setFilter("kw", k)}
         />
+        <button disabled={busy} onClick={() => app.addFromLink("job")}>
+          <Globe /> Add from link
+        </button>
         <button id="add-record" className="primary" disabled={busy} onClick={() => app.editJob()}>
           <Plus /> Add job
         </button>
@@ -227,6 +236,9 @@ export default function JobsPage({ preset }: { preset: Preset }) {
             }}
           >
             <Trash2 /> Move to trash
+          </button>
+          <button disabled={busy} onClick={() => app.writeEmail(selected)}>
+            <Mail /> Write emails, one by one
           </button>
           <button onClick={() => pick([])}>Clear selection</button>
         </div>
@@ -384,7 +396,7 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
       ["Work style", d.arrangement],
       ["Employment", d.employment],
       ["Salary", [d.salary, d.currency].filter(Boolean).join(" ")],
-      ["Deadline", d.deadline ? niceDate(d.deadline) : ""],
+      ["Deadline", d.deadline ? "deadline" : ""],
       ["Follow-up", d.followUp ? niceDate(d.followUp) : ""],
       ["Source", d.source],
       ["Referral", d.referral],
@@ -432,6 +444,9 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
           <>
             <button disabled={busy} onClick={() => { onClose(); app.editJob(job); }}>
               <Pencil /> Edit
+            </button>
+            <button className="primary" disabled={busy} onClick={() => app.writeEmail([job.id])}>
+              <Mail /> Write email
             </button>
             <button
               disabled={busy}
@@ -486,7 +501,10 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
           {facts.map(([k, v]) => (
             <div key={k}>
               <dt>{k}</dt>
-              <dd>{v}</dd>
+              <dd>
+                {k === "Deadline" ? <When value={d.deadline} /> : v}
+                {k === "Salary" && <Approx text={v} hint={d.currency} />}
+              </dd>
             </div>
           ))}
         </dl>
@@ -553,6 +571,7 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
           </ul>
         </>
       )}
+      <EmailLog target={job.id} />
       <h4>History</h4>
       <ul className="timeline">
         {job.history.map((h, i) => {
@@ -585,6 +604,7 @@ export function JobForm({
   open,
   job,
   company: presetCompany,
+  link,
   onClose,
   save,
   error,
@@ -592,6 +612,8 @@ export function JobForm({
   open: boolean;
   job?: Job;
   company?: string;
+  /** Start from a link: read it right away when it holds an address. */
+  link?: SavedLink;
   onClose: () => void;
   save: (
     draft: Draft,
@@ -609,6 +631,8 @@ export function JobForm({
   const [problem, report] = useState("");
   const [hint, suggest] = useState("");
   const [round, reset] = useState(0);
+  const [deadline, setDeadline] = useState(job?.details.deadline ?? "");
+  const advert = useRef<Fetched | null>(null);
   const files = useRef<Record<string, Choice>>({});
   const form = useRef<HTMLFormElement>(null);
   const website = useRef<HTMLInputElement>(null);
@@ -616,6 +640,8 @@ export function JobForm({
     if (!open) return;
     setStatus(job?.status ?? "Applied");
     setCountry(job?.details.country ?? "");
+    setDeadline(job?.details.deadline ?? "");
+    advert.current = null;
     setSel(Object.fromEntries(Object.keys(choices).map((k) => [k, job?.details[k] ?? ""])));
     files.current = { cv: parseChoice(job?.details.cv), cover: parseChoice(job?.details.cover) };
     warn("");
@@ -627,6 +653,32 @@ export function JobForm({
   const sites = useMemo(() => companySites(active), [active]);
   const companies = [...new Map(active.map((j) => [norm(j.company), j.company])).values()];
   const startCompany = job?.company ?? presetCompany ?? "";
+  const input = (k: string) => form.current?.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | null;
+  function current() {
+    const now: Record<string, string> = {};
+    for (const k of ["title", "company", "location", "jobId", "website", "salary", "currency"]) now[k] = input(k)?.value ?? "";
+    return { ...now, country, deadline, arrangement: sel.arrangement ?? "", employment: sel.employment ?? "" };
+  }
+  function fillFrom(values: Record<string, string>, found: Fetched) {
+    for (const [k, v] of Object.entries(values)) {
+      const el = input(k);
+      if (el && "value" in el && !el.value.trim()) el.value = v;
+    }
+    const pick = (list: string[], v?: string) =>
+      v ? list.find((c) => c.toLowerCase().replace(/[^a-z]/g, "") === v.toLowerCase().replace(/[^a-z]/g, "")) ?? v : "";
+    const nextSel = { ...sel };
+    if (values.arrangement && !sel.arrangement) nextSel.arrangement = pick(choices.arrangement, values.arrangement);
+    if (values.employment && !sel.employment) nextSel.employment = pick(choices.employment, values.employment);
+    setSel(nextSel);
+    if (values.country && !country) setCountry(pick(app.countries, values.country));
+    if (values.deadline && !deadline) setDeadline(values.deadline);
+    const url = input("url");
+    if (url && !url.value.trim()) url.value = found.url;
+    const description = input("description");
+    if (description && !description.value.trim() && found.text) description.value = found.text.slice(0, 50000);
+    if (found.text) advert.current = found;
+    form.current?.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -652,6 +704,13 @@ export function JobForm({
         if (native) uploads.push({ field: k, filename: c.file.name, encoded: await encode(c.file) });
         else draft.details[k] = c.file.name;
       } else if (choiceValue(c)) draft.details[k] = choiceValue(c);
+    }
+    if (advert.current?.text && native) {
+      const name = ("Advert - " + draft.company + " - " + draft.title).replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").slice(0, 100);
+      const bytes = new TextEncoder().encode(advert.current.url + "\n\n" + advert.current.text);
+      let binary = "";
+      bytes.forEach((b) => (binary += String.fromCharCode(b)));
+      uploads.push({ field: "advert", filename: name + ".txt", encoded: btoa(binary) });
     }
     const err = validate(draft);
     if (err) {
@@ -705,6 +764,15 @@ export function JobForm({
           report("");
         }}
       >
+        {(!job || link) && (
+          <LinkFill
+            kind="job"
+            url={link?.url || job?.details.url}
+            auto={!!link?.url}
+            current={current}
+            onFill={fillFrom}
+          />
+        )}
         <section className="formsec">
           <h3>Role</h3>
           <div className="grid">
@@ -826,8 +894,8 @@ export function JobForm({
                 onChange={(v) => setSel({ ...sel, employment: v })}
               />
             </Field>
-            <Field label="Deadline">
-              <DateField name="deadline" value={job?.details.deadline ?? ""} placeholder="None" />
+            <Field label="Deadline" group>
+              <DeadlineField label="Deadline" name="deadline" value={deadline} onChange={setDeadline} />
             </Field>
             <Field label="Follow up on" hint="Shows in your calendar">
               <DateField name="followUp" value={job?.details.followUp ?? ""} placeholder="None" />

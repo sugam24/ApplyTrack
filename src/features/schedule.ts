@@ -1,6 +1,11 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { Job } from "./jobs";
 import type { Academic } from "./Academics";
+import type { SavedLink } from "./mail";
+import { localDay, moment } from "./deadline";
+
+/** uni-assist: a VPD takes 4–6 weeks, so request it at least 8 weeks before the deadline. */
+export const VPD_WEEKS = 8;
 
 export type Task = {
   id: string;
@@ -21,6 +26,9 @@ export type Plan = {
   notified: string[];
   /** The person's countries for pickers; missing until first edited. */
   countries?: string[];
+  currency?: string;
+  checklist?: string[];
+  placeholders?: Record<string, string>;
 };
 export const initial: Plan = {
   tasks: [],
@@ -90,6 +98,7 @@ export function schedule(
   records: Academic[],
   now = new Date(),
   tz = zone(),
+  links: SavedLink[] = [],
 ) {
   type Item = Task & { parent?: string };
   const events: Item[] = [...plan.tasks];
@@ -107,6 +116,12 @@ export function schedule(
     const id = [target, key, due].join(":");
     events.push({ id, target, title, due, kind, zone: tz, parent });
     return id;
+  }
+  /** A deadline that may carry a time and zone: timed ones fall at their exact moment. */
+  function deadline(target: string, title: string, value: string, key: string, parent?: string) {
+    if (!value) return "";
+    const at = moment(value);
+    return at ? add(target, title, at, "Deadline", key, value.split(" ")[2], parent) : add(target, title, value.slice(0, 10), "Deadline", key, "", parent);
   }
   function reminders(
     rule: string,
@@ -153,7 +168,7 @@ export function schedule(
         true,
       );
     if (["Saved", "Preparing"].includes(j.status))
-      add(j.id, name, j.details.deadline, "Deadline", "deadline");
+      deadline(j.id, name, j.details.deadline ?? "", "deadline");
     add(j.id, "Follow up · " + name, j.details.followUp, "Follow-up", "follow");
   }
   for (const a of records) {
@@ -171,6 +186,8 @@ export function schedule(
           .slice(contacts.indexOf(last) + 1)
           .some((c) => c.direction === "Reply");
       if (["Not interested", "No response"].includes(a.status)) continue;
+      if (fields["Contact by"] && !sent.length && ["Shortlisted", "Researching", "Ready"].includes(a.status))
+        deadline(a.id, "Contact by · " + a.name, fields["Contact by"], "contact-by");
       if (!answered) {
         if (fields["Next follow-up"])
           add(
@@ -195,6 +212,11 @@ export function schedule(
             );
         }
       }
+      continue;
+    }
+    if (a.kind === "University" && fields["Apply by"]) {
+      const parent = deadline(a.id, a.name + " · Apply by", fields["Apply by"], "apply-by");
+      reminders("PhD deadlines · days before", localDay(fields["Apply by"], tz), a.id, a.name + " · Apply by · due " + localDay(fields["Apply by"], tz), "apply-by", false, parent);
       continue;
     }
     if (["PhD", "Scholarship"].includes(a.kind)) {
@@ -237,20 +259,34 @@ export function schedule(
     for (const [key, value] of Object.entries(fields)) {
       if (!value || !key.toLowerCase().endsWith("deadline")) continue;
       const title = a.name + " · " + key;
-      const parent = add(a.id, title, value, "Deadline", key);
+      const parent = deadline(a.id, title, value, key);
+      const on = localDay(value, tz);
       reminders(
         a.kind === "PhD"
           ? "PhD deadlines · days before"
           : "Scholarship · days before",
-        value,
+        on,
         a.id,
-        title + " · due " + value,
+        title + " · due " + on,
         key,
         false,
         parent,
       );
     }
+    const due = fields["Submission deadline"];
+    if (a.kind === "PhD" && fields["uni-assist"] === "Yes" && due)
+      add(a.id, "Request your VPD from uni-assist · " + a.name, shift(localDay(due, tz), -7 * VPD_WEEKS), "Deadline", "vpd");
   }
+  for (const l of links)
+    if (!l.record && l.apply_by) {
+      let host = l.url;
+      try {
+        host = new URL(l.url).host.replace(/^www\./, "");
+      } catch {
+        /* shown as saved */
+      }
+      add(l.id, "Apply by · saved " + (l.kind === "job" ? "job" : "program") + " · " + host, l.apply_by, "Deadline", "saved");
+    }
   for (const t of plan.tasks) {
     if (
       t.kind !== "Interview" ||

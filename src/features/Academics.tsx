@@ -14,7 +14,17 @@ import {
   Search,
   X,
   Eye,
+  Globe,
+  Mail,
+  ListChecks,
 } from "lucide-react";
+import LinkFill, { type Fetched } from "./LinkFill";
+import { DeadlineField, When } from "../ui/when";
+import { EmailLog } from "./EmailLog";
+import { Approx } from "./Approx";
+import { localDay } from "./deadline";
+import { VPD_WEEKS, shift } from "./schedule";
+import type { SavedLink } from "./mail";
 import config from "./academics.json";
 import { accept, checkFile, size, type Doc } from "./Vault";
 import {
@@ -46,6 +56,7 @@ import {
   Chips,
   DateField,
   Field,
+  Toggle,
   Menu,
   Modal,
   Segmented,
@@ -102,6 +113,7 @@ const choices: Record<string, string[]> = {
   Priority: ["Normal", "High", "Low"],
   "Match rating": ["Unrated", "1", "2", "3", "4", "5"],
   Degree: ["PhD", "Master's"],
+  "uni-assist": ["No", "Yes"],
   ...Object.fromEntries(
     ["Funding", "Accepting students", "International applicants", "Fee waiver"].map((k) => [
       k,
@@ -110,18 +122,35 @@ const choices: Record<string, string[]> = {
   ),
 };
 const dateField = (key: string) =>
-  /deadline$|^Next follow-up$|^Opening date$|^Submitted on$|^Expected result$/i.test(key);
+  /deadline$|^Next follow-up$|^Opening date$|^Submitted on$|^Expected result$|^Apply by$|^Contact by$/i.test(key);
+/** Deadlines may carry a time and time zone. */
+const deadlineField = (key: string) => /deadline$|^Apply by$|^Contact by$/i.test(key);
+const moneyField = (key: string) => ["Fee", "Tuition", "Semester fee", "Amount", "Stipend"].includes(key);
+/** The document checklist offered for programs until the person edits it in Settings. */
+export const defaultChecklist = [
+  "Transcripts",
+  "Degree certificate",
+  "CV",
+  "Statement of purpose / motivation letter",
+  "Letters of recommendation",
+  "IELTS or TOEFL score",
+  "GRE score",
+  "Passport copy",
+  "Certified copies",
+  "VPD from uni-assist",
+];
+export const VPD_SOURCE = "https://www.uni-assist.de/en/how-to-apply/plan-your-application/vpd/";
 const urlField = (key: string) => /URL$|Website/.test(key);
 const longField = (key: string) =>
-  ["Notes", "Research areas", "Eligibility", "Funding details", "Departments", "Decision"].includes(key);
+  ["Notes", "Research areas", "Eligibility", "Funding details", "Departments", "Decision", "Language requirements"].includes(key);
 
 /** Form sections per record type. Fields not listed land in "More". */
 const layout: Record<Kind, [string, string[]][]> = {
   PhD: [
     ["Program", ["Degree", "Country", "Department", "Intake"]],
-    ["Links", ["Program URL", "Portal URL", "Application reference"]],
+    ["Links", ["Program URL", "Portal URL", "Application reference", "uni-assist"]],
     ["Dates", ["Opening date", "Priority deadline", "Funding deadline", "Submission deadline", "Submitted on"]],
-    ["Costs and tests", ["Fee", "Fee waiver", "Tests", "Funding details"]],
+    ["Costs and tests", ["Tuition", "Semester fee", "Fee", "Fee waiver", "Tests", "Language requirements", "Funding details"]],
     ["Outcome", ["Decision"]],
   ],
   Scholarship: [
@@ -134,9 +163,9 @@ const layout: Record<Kind, [string, string[]][]> = {
   Professor: [
     ["Professor", ["Department", "Email addresses", "Research areas"]],
     ["Links", ["Lab URL", "Faculty URL", "Scholar URL"]],
-    ["Fit", ["Match rating", "Funding", "Accepting students", "Intake", "Priority", "Next follow-up"]],
+    ["Fit", ["Match rating", "Funding", "Accepting students", "Intake", "Priority", "Contact by", "Next follow-up"]],
   ],
-  University: [["University", ["Country", "City", "Website", "Departments"]]],
+  University: [["University", ["Country", "City", "Website", "Apply by", "Departments"]]],
 };
 
 export function create(kind: Kind, extra: Partial<Academic> = {}): Academic {
@@ -216,6 +245,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
     setFilters((f) => ({ ...f, sub: k, group: "", degree: "" }));
   }
   const add = () => app.newAcademic(sub);
+  const [many, pickMany] = useState(false);
   return (
     <>
       <div className="toolbar">
@@ -235,6 +265,16 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
           value={kw}
           onChange={(k) => setFilter("kw", k)}
         />
+        {sub === "PhD" && (
+          <button disabled={busy} onClick={() => app.addFromLink("program")}>
+            <Globe /> Add from link
+          </button>
+        )}
+        {sub === "Professor" && (
+          <button disabled={busy || !shown.length} onClick={() => pickMany(true)}>
+            <Mail /> Email several
+          </button>
+        )}
         <button id="add-record" className="primary" disabled={busy} onClick={add}>
           <Plus /> Add {singular[sub]}
         </button>
@@ -327,7 +367,19 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
                       {quiet > 0 && <small className="warn">No reply for {quiet} days</small>}
                     </td>
                     <td className="nowrap">
-                      {a.kind === "Professor" ? (last ? <>{niceDate(last)}<small className="since">{since(last, now)}</small></> : "—") : deadline ? <Due date={deadline} /> : "—"}
+                      {a.kind === "Professor" ? (
+                        last ? (
+                          <>{niceDate(last)}<small className="since">{since(last, now)}</small></>
+                        ) : f["Contact by"] ? (
+                          <>Contact by <Due date={f["Contact by"]} /></>
+                        ) : (
+                          "—"
+                        )
+                      ) : deadline ? (
+                        <Due date={deadline} />
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="nowrap">
                       {a.kind === "Professor" ? (
@@ -348,6 +400,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
                         items={[
                           { label: "Open", onClick: () => app.openRecord(a.id) },
                           { label: "Edit", onClick: () => app.editAcademic(a) },
+                          { label: "Write email", hidden: a.kind === "Scholarship", onClick: () => app.writeEmail([a.id]) },
                           {
                             label: "Schedule a task or meeting",
                             onClick: () => app.schedule(blank(todayIso(), "", { target: a.id, title: a.name })),
@@ -393,10 +446,73 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
           )}
         </div>
       )}
+      <EmailMany open={many} people={shown} onClose={() => pickMany(false)} />
     </>
   );
 }
 const withCurrent = (list: string[], v?: string) => (v && !list.includes(v) ? [...list, v] : list);
+
+/** Choose several professors; their emails are then written one at a time. */
+function EmailMany({ open, people, onClose }: { open: boolean; people: Academic[]; onClose: () => void }) {
+  const app = useApp();
+  const [chosen, choose] = useState<string[]>([]);
+  useEffect(() => {
+    if (open) choose([]);
+  }, [open]);
+  const sent = (a: Academic) => a.body.contacts.some((c) => c.direction === "Sent");
+  return (
+    <Modal open={open} onClose={onClose} title="Email several professors" label="Email several">
+      <form
+        className="recordform"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!chosen.length) return;
+          onClose();
+          app.writeEmail(people.filter((p) => chosen.includes(p.id)).map((p) => p.id));
+        }}
+      >
+        <p className="muted">
+          Each professor gets their own email, filled in for them and opened one after another. Nothing is sent as one
+          group email.
+        </p>
+        <div className="inline">
+          <button type="button" onClick={() => choose(people.filter((p) => !sent(p)).map((p) => p.id))}>
+            Choose everyone not emailed yet
+          </button>
+          <button type="button" onClick={() => choose([])}>
+            Clear
+          </button>
+        </div>
+        <ul className="picklist">
+          {people.map((p) => (
+            <li key={p.id}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(p.id)}
+                  onChange={(e) => choose(e.target.checked ? [...chosen, p.id] : chosen.filter((x) => x !== p.id))}
+                />
+                <Tag value={academicTag(p)} track="academic" /> {p.name}
+                <small className="muted">
+                  {p.status}
+                  {sent(p) ? " · emailed before" : ""}
+                </small>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <footer className="formfoot">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" disabled={!chosen.length}>
+            Write {chosen.length || ""} email{chosen.length === 1 ? "" : "s"}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
 
 export function Due({ date }: { date: string }) {
   const days = Math.round((Date.parse(date) - Date.parse(todayIso())) / 86400000);
@@ -586,6 +702,11 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
             <button disabled={busy} onClick={() => { onClose(); app.editAcademic(a); }}>
               <Pencil /> Edit
             </button>
+            {a.kind !== "Scholarship" && (
+              <button className="primary" disabled={busy} onClick={() => app.writeEmail([a.id])}>
+                <Mail /> Write email
+              </button>
+            )}
             <button
               disabled={busy}
               onClick={() => app.schedule(blank(todayIso(), "", { target: a.id, title: a.name }))}
@@ -627,6 +748,20 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
           </button>
         </div>
       )}
+      {a.kind === "PhD" && f["uni-assist"] === "Yes" && !a.archived && (
+        <div className="callout vpd">
+          <b>Applies via uni-assist.</b>{" "}
+          {f["Submission deadline"] ? (
+            <>
+              Request your VPD by <b>{niceDate(shift(localDay(f["Submission deadline"]), -7 * VPD_WEEKS))}</b> ({VPD_WEEKS} weeks
+              before the deadline).{" "}
+            </>
+          ) : (
+            <>Add the submission deadline to see when to request your VPD. </>
+          )}
+          A VPD takes 4–6 weeks and is valid for one year. <LinkOut url={VPD_SOURCE}>uni-assist: VPD</LinkOut>
+        </div>
+      )}
       {(urls.length > 0 || uni?.body.fields.Website) && (
         <div className="linkrow">
           {uni?.body.fields.Website && <LinkOut url={uni.body.fields.Website}>{uni.name}</LinkOut>}
@@ -639,8 +774,11 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
         <dl className="facts">
           {shownFacts.map((k) => (
             <div key={k}>
-              <dt>{k}</dt>
-              <dd>{dateField(k) ? niceDate(f[k]) : f[k]}</dd>
+              <dt>{k === "uni-assist" ? "Applies via uni-assist" : k}</dt>
+              <dd>
+                {deadlineField(k) ? <When value={f[k]} /> : dateField(k) ? niceDate(f[k]) : f[k]}
+                {moneyField(k) && <Approx text={f[k]} hint={f.Currency} />}
+              </dd>
             </div>
           ))}
         </dl>
@@ -761,6 +899,7 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
           )}
         </>
       )}
+      <EmailLog target={a.id} />
       {related.length > 0 && (
         <>
           <h4>Linked</h4>
@@ -943,10 +1082,16 @@ export function AcademicEditor({
   initial,
   open,
   onClose,
+  link,
+  onSaved,
 }: {
   initial?: Academic;
   open: boolean;
   onClose: () => void;
+  /** Start from a link (a saved link, or "Add from link"). */
+  link?: SavedLink;
+  /** Called with the id once a record started from a link is saved. */
+  onSaved?: (id: string) => void;
 }) {
   const app = useApp();
   const { academics, busy, native, docs } = app;
@@ -980,6 +1125,24 @@ export function AcademicEditor({
 
   function renderField(k: string) {
     const v = body.fields[k] ?? "";
+    if (k === "uni-assist")
+      return (
+        <div key={k} className="field">
+          <span className="flabel">uni-assist</span>
+          <Toggle
+            label="Applies via uni-assist"
+            hint="Adds a VPD reminder 8 weeks before the deadline"
+            checked={v === "Yes"}
+            onChange={(on) => setField(k, on ? "Yes" : "No")}
+          />
+        </div>
+      );
+    if (deadlineField(k))
+      return (
+        <Field key={k} label={k} group>
+          <DeadlineField label={k} value={v} onChange={(x) => setField(k, x)} />
+        </Field>
+      );
     if (k === "Degree")
       return (
         <div key={k} className="field">
@@ -1033,6 +1196,73 @@ export function AcademicEditor({
     );
   }
 
+  const standard = app.plan.checklist ?? defaultChecklist;
+  function addChecklist() {
+    const have = new Set(body.checklist.map((c) => c.text.toLowerCase()));
+    patch({ checklist: [...body.checklist, ...standard.filter((t) => !have.has(t.toLowerCase())).map((text) => ({ text, done: false }))] });
+  }
+  function current() {
+    const f = body.fields;
+    return {
+      name: draft!.name,
+      university: uniChoice === NEW_UNI ? newUni.name : uniChoice ? "x" : "",
+      degree: "",
+      country: f.Country ?? "",
+      intake: f.Intake ?? "",
+      deadline: f["Submission deadline"] ?? "",
+      fee: f.Tuition ?? "",
+      semesterFee: f["Semester fee"] ?? "",
+      appFee: f.Fee ?? "",
+      language: f["Language requirements"] ?? "",
+      tests: f.Tests ?? "",
+      uniAssist: f["uni-assist"] === "Yes" ? "Yes" : "",
+    };
+  }
+  function fillFrom(values: Record<string, string>, found: Fetched) {
+    if (!draft) return;
+    const f = { ...body.fields };
+    const empty = (k: string) => !f[k]?.trim() || (choices[k] && f[k] === choices[k][0]);
+    const map: Record<string, string> = {
+      country: "Country",
+      intake: "Intake",
+      deadline: "Submission deadline",
+      fee: "Tuition",
+      semesterFee: "Semester fee",
+      appFee: "Fee",
+      language: "Language requirements",
+      tests: "Tests",
+    };
+    for (const [from, to] of Object.entries(map)) if (values[from] && empty(to)) f[to] = values[from];
+    if (values.country && !app.countries.includes(values.country) && f.Country === values.country) f.Country = values.country;
+    if (values.degree && (empty("Degree") || f.Degree === "PhD")) f.Degree = values.degree === "Master's" ? "Master's" : "PhD";
+    if (values.uniAssist === "Yes") f["uni-assist"] = "Yes";
+    if (!f["Program URL"]) f["Program URL"] = found.url;
+    if (values.apply && /^https?:\/\//.test(values.apply.split(/\s/).find((w) => /^https?:\/\//.test(w)) ?? "") && !f["Portal URL"])
+      f["Portal URL"] = values.apply.split(/\s/).find((w) => /^https?:\/\//.test(w))!.replace(/[.,;)]+$/, "");
+    const notes = [
+      values.deadlineText && "Deadline as written: " + values.deadlineText,
+      values.duration && "Duration: " + values.duration,
+      values.apply && !f["Portal URL"]?.length && "Where to apply: " + values.apply,
+    ].filter(Boolean);
+    if (notes.length) f.Notes = [f.Notes, ...notes].filter(Boolean).join("\n");
+    let checklist = body.checklist;
+    if (!checklist.length && (f["uni-assist"] === "Yes" || f.Country === "Germany"))
+      checklist = standard.map((text) => ({ text, done: false }));
+    set({ ...draft, name: draft.name.trim() ? draft.name : values.name ?? draft.name, body: { ...body, fields: f, checklist } });
+    if (values.university && !uniChoice) {
+      const known = academics.find((a) => a.kind === "University" && !a.archived && a.name.toLowerCase() === values.university.toLowerCase());
+      if (known) setUniChoice(known.id);
+      else {
+        setUniChoice(NEW_UNI);
+        setNewUni({ name: values.university, country: values.country ?? "" });
+      }
+    }
+    if (found.text) {
+      const name = ("Program page - " + (values.name || draft.name || "program")).replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").slice(0, 100);
+      setChanges({ ...changes, upload: [...changes.upload, new File([found.url + "\n\n" + found.text], name + ".txt", { type: "text/plain" })] });
+    }
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !draft) return;
@@ -1080,7 +1310,10 @@ export function AcademicEditor({
         })),
       },
     };
-    if (await app.saveAcademic(record, changes)) onClose();
+    if (await app.saveAcademic(record, changes)) {
+      if (!existing) onSaved?.(record.id);
+      onClose();
+    }
   }
 
   const linkKinds = (spec.links as Kind[]).filter((k) => k !== "University");
@@ -1095,6 +1328,9 @@ export function AcademicEditor({
     >
       <form className="recordform" onSubmit={submit}>
         <fieldset disabled={busy}>
+          {kind === "PhD" && (!existing || link) && (
+            <LinkFill kind="program" url={link?.url || body.fields["Program URL"]} auto={!!link?.url} current={current} onFill={fillFrom} />
+          )}
           <section className="formsec">
             <div className="grid">
               <Field label={spec.label.replace("Program name", "Program name")}>
@@ -1311,9 +1547,16 @@ export function AcademicEditor({
                 </button>
               </div>
             ))}
-            <button type="button" onClick={() => patch({ checklist: [...body.checklist, { text: "", done: false }] })}>
-              <Plus /> Add checklist item
-            </button>
+            <div className="inline">
+              <button type="button" onClick={() => patch({ checklist: [...body.checklist, { text: "", done: false }] })}>
+                <Plus /> Add checklist item
+              </button>
+              {kind === "PhD" && (
+                <button type="button" onClick={addChecklist}>
+                  <ListChecks /> Add the document checklist
+                </button>
+              )}
+            </div>
           </section>
           {spec.fields.includes("Notes") && (
             <section className="formsec">

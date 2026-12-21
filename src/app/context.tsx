@@ -8,6 +8,8 @@ import type { Plan, Event, Task } from "../features/schedule";
 import type { Doc } from "../features/Vault";
 import type { Op } from "../features/Planner";
 import type { CvDrop } from "../features/Drops";
+import type { Outreach, SavedLink } from "../features/mail";
+import type { Rates } from "../features/money";
 import {
   groupOf,
   stagesByGroup,
@@ -21,6 +23,8 @@ import { Segmented, Select, type Option } from "../ui/controls";
 export type Page =
   | "Dashboard"
   | "Applications"
+  | "Saved links"
+  | "Templates"
   | "Calendar"
   | "Documents"
   | "Insights"
@@ -92,6 +96,22 @@ export type Ctx = {
   openLink: (url: string) => void;
   exportIcs: (ics: string, name: string) => Promise<boolean>;
   background?: { on: boolean; set: (on: boolean) => Promise<void> };
+  /** Email templates, the emails logged as sent, and saved links. */
+  outreach: Outreach;
+  /** Opens "Write email" for one record, or for several one after another. */
+  writeEmail: (ids: string[]) => void;
+  /** Opens the job or program form with a link to read, optionally from a saved link. */
+  addFromLink: (kind: "job" | "program", link?: SavedLink) => void;
+  /** Saved exchange rates, or null before the first download. */
+  rates: Rates | null;
+  /** The person's home currency for converted fees. */
+  home: string;
+  /** Your own placeholder values, such as my_name. */
+  mine: Record<string, string>;
+  /** Deletes something after a few seconds unless Undo is pressed. */
+  deleteLater: (id: string, label: string, action: Action) => void;
+  /** Ids waiting for their undo time to pass; pages hide them. */
+  hidden: Set<string>;
 };
 export const AppContext = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppContext);

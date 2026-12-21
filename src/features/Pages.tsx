@@ -7,7 +7,9 @@ import { Building2, FolderOpen, Plus, Search, X } from "lucide-react";
 import { norm, type Job } from "./jobs";
 import { countries as allCountries, jobTag } from "./status";
 import { GroupBadge, LinkOut, Tag, useApp } from "../app/context";
-import { Field, Menu, Modal, Segmented, Toggle } from "../ui/controls";
+import { Field, Menu, Modal, Segmented, Select, Toggle, opts } from "../ui/controls";
+import { homeCurrencies, type Rates } from "./money";
+import { defaultChecklist } from "./Academics";
 import { ArchivedAcademics, Universities } from "./Academics";
 import { TrashJobs, companySites } from "./Jobs";
 
@@ -192,6 +194,8 @@ export function SettingsPage({
         <button onClick={showIntro}>Show the getting started card</button>
       </section>
       <CountrySettings />
+      <MoneySettings />
+      <ChecklistSettings />
       <section className="card">
         <h2>Keyboard</h2>
         <dl className="keys">
@@ -315,6 +319,104 @@ function CountrySettings() {
         </button>
       </form>
       {problem && <p role="alert" className="callout warn">{problem}</p>}
+    </section>
+  );
+}
+
+/** Home currency for converted fees, and the saved exchange rates. */
+function MoneySettings() {
+  const app = useApp();
+  const { rates, home, busy, native } = app;
+  const [state, setState] = useState("");
+  async function refresh() {
+    setState("Downloading…");
+    try {
+      const fresh = await invoke<Rates>("exchange_rates", { refresh: true });
+      setState(fresh.stale ? "Could not download new rates; the saved ones are still used." : "Rates updated.");
+      await app.run({ kind: "Load" });
+    } catch (e) {
+      setState(String(e));
+    }
+  }
+  return (
+    <section className="card">
+      <h2>Money</h2>
+      <Field label="Show fees and salaries also in">
+        <Select
+          value={home}
+          options={opts(homeCurrencies.includes(home) ? homeCurrencies : [home, ...homeCurrencies])}
+          onChange={(currency) => void app.run({ kind: "Preferences", currency })}
+          disabled={busy}
+        />
+      </Field>
+      <p className="muted">
+        Converted amounts are approximate and marked “approx.”. Rates come from Frankfurter (api.frankfurter.dev, central
+        bank rates, no account) about once a day; only the request for rates is sent, nothing about you. Without a
+        connection the last saved rates are used. NPR comes from Nepal Rastra Bank data; if it is missing it is worked
+        out from INR at the fixed 1 INR = 1.6 NPR.
+      </p>
+      {native && (
+        <p className="inline">
+          <span className="muted">
+            {rates ? `Rates of ${rates.date}${rates.stale ? " (saved copy)" : ""}` : "No rates saved yet."}
+          </span>
+          <button type="button" disabled={busy} onClick={() => void refresh()}>
+            Update rates now
+          </button>
+          {state && <span role="status">{state}</span>}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The document checklist offered for each program. */
+function ChecklistSettings() {
+  const app = useApp();
+  const list = app.plan.checklist ?? defaultChecklist;
+  const [item, setItem] = useState("");
+  const save = (next: string[]) => app.run({ kind: "Preferences", checklist: next });
+  return (
+    <section className="card">
+      <h2>Program document checklist</h2>
+      <p className="muted">
+        Added to a program with “Add the document checklist”, and to programs read from a German page. An APS
+        certificate is not needed for Nepali certificates by default; add it here if a program asks for one.
+      </p>
+      <ul className="countrylist" aria-label="Checklist items">
+        {list.map((c) => (
+          <li key={c}>
+            {c}
+            <button type="button" className="icon" aria-label={"Remove " + c} title={"Remove " + c} disabled={app.busy} onClick={() => void save(list.filter((x) => x !== c))}>
+              <X />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="inline"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = item.trim();
+          if (!t || list.some((x) => x.toLowerCase() === t.toLowerCase())) return;
+          void save([...list, t]).then((ok) => ok && setItem(""));
+        }}
+      >
+        <input aria-label="Checklist item to add" value={item} onChange={(e) => setItem(e.target.value)} placeholder="e.g. APS certificate" maxLength={200} />
+        <button className="primary" disabled={app.busy || !item.trim()}>
+          <Plus /> Add item
+        </button>
+        {!list.some((x) => /aps/i.test(x)) && (
+          <button type="button" disabled={app.busy} onClick={() => void save([...list, "APS certificate (only if the program asks)"])}>
+            Add APS (optional)
+          </button>
+        )}
+        {app.plan.checklist && (
+          <button type="button" disabled={app.busy} onClick={() => void save(defaultChecklist)}>
+            Reset to the standard list
+          </button>
+        )}
+      </form>
     </section>
   );
 }

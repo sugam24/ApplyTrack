@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
+  Bookmark,
   Building2,
   CalendarDays,
   Check,
@@ -10,6 +11,7 @@ import {
   Files,
   LayoutDashboard,
   Mail,
+  MailPlus,
   PanelLeft,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -48,10 +50,17 @@ import {
   type Preset,
 } from "./app/context";
 import { Modal, todayIso } from "./ui/controls";
+import TemplatesPage from "./features/Templates";
+import SavedLinksPage from "./features/SavedLinks";
+import Compose from "./features/Compose";
+import { noOutreach, type Outreach, type SavedLink } from "./features/mail";
+import { DEFAULT_HOME, type Rates } from "./features/money";
 
 const icons: Record<Page, typeof LayoutDashboard> = {
   Dashboard: LayoutDashboard,
   Applications: ClipboardList,
+  "Saved links": Bookmark,
+  Templates: MailPlus,
   Calendar: CalendarDays,
   Documents: Files,
   Insights: ChartColumn,
@@ -67,7 +76,7 @@ export const GMAIL = false;
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
-  ["Track", ["Dashboard", "Applications", "Calendar", "Documents"]],
+  ["Track", ["Dashboard", "Applications", "Saved links", "Templates", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
   ["Setup", GMAIL ? ["Gmail", "Privacy", "Settings"] : ["Settings"]],
@@ -78,6 +87,7 @@ type Workspace = {
   jobs: Job[];
   academics: Academic[];
   drops?: CvDrop[];
+  outreach?: Outreach;
   plan: Plan;
   documents: Doc[];
   folder: string;
@@ -116,6 +126,9 @@ export default function App() {
   const [records, setRecords] = useState<Job[]>([]);
   const [academics, setAcademics] = useState<Academic[]>([]);
   const [drops, setDrops] = useState<CvDrop[]>([]);
+  const [outreach, setOutreach] = useState<Outreach>(noOutreach);
+  const [rates, setRates] = useState<Rates | null>(null);
+  const [writing, setWriting] = useState<string[]>([]);
   const [plan, setPlan] = useState<Plan>(initial);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folder, setFolder] = useState("");
@@ -131,7 +144,52 @@ export default function App() {
   const latest = useRef<Job[]>([]);
 
   /* ---------- talking to Rust ---------- */
+  /** Practice mode (a plain browser) keeps templates, saved links and settings in memory. */
+  function practice(action: Action) {
+    const a = action as Action & Record<string, any>;
+    const id = () => crypto.randomUUID();
+    switch (a.kind) {
+      case "Category":
+        setOutreach((o) => ({
+          ...o,
+          categories: a.category.id
+            ? o.categories.map((c) => (c.id === a.category.id ? a.category : c))
+            : [...o.categories, { ...a.category, id: id() }],
+        }));
+        return true;
+      case "Template":
+        setOutreach((o) => ({
+          ...o,
+          templates: a.template.id
+            ? o.templates.map((t) => (t.id === a.template.id ? a.template : t))
+            : [...o.templates, { ...a.template, id: id() }],
+        }));
+        return true;
+      case "Keep":
+        setOutreach((o) => ({
+          ...o,
+          links: a.link.id ? o.links.map((l) => (l.id === a.link.id ? a.link : l)) : [{ ...a.link, id: id() }, ...o.links],
+        }));
+        return true;
+      case "Sent":
+        setOutreach((o) => ({ ...o, emails: [{ ...a.sent.email, id: id() }, ...o.emails] }));
+        return true;
+      case "Preferences":
+        setPlan((p) => ({
+          ...p,
+          ...(a.currency ? { currency: a.currency } : {}),
+          ...(a.checklist ? { checklist: a.checklist } : {}),
+          ...(a.placeholders ? { placeholders: a.placeholders } : {}),
+        }));
+        return true;
+      case "Load":
+        return true;
+    }
+    message("Open the desktop app to do this.");
+    return false;
+  }
   async function run(action: Action) {
+    if (!native) return practice(action);
     if (pending.current) return false;
     pending.current = true;
     setBusy(true);
@@ -147,6 +205,7 @@ export default function App() {
       setDocs(data.documents);
       setAcademics(data.academics);
       setDrops(data.drops ?? []);
+      setOutreach(data.outreach ?? noOutreach);
       setReady(true);
       if (["Import", "LocalRestore"].includes(action.kind)) {
         void mail.run("Status");
@@ -179,13 +238,14 @@ export default function App() {
     for (const j of records)
       m.set(j.id, jobTag(j) + " · " + j.company + " · " + j.title + (j.deleted ? " (trash)" : ""));
     for (const d of drops) m.set(d.id, dropTag(d) + " · CV drop · " + d.company + (d.deleted ? " (trash)" : ""));
+    for (const l of outreach.links) m.set(l.id, "Saved link · " + l.url);
     for (const a of academics)
       m.set(
         a.id,
         academicTag(a) + " · " + a.name + (a.body.fields.Intake ? " · " + a.body.fields.Intake : "") + (a.archived ? " (archived)" : ""),
       );
     return m;
-  }, [records, academics, drops]);
+  }, [records, academics, drops, outreach.links]);
   /* Records an email can be linked to: Gmail imports update only active jobs and academic records. */
   const linkable = useMemo(() => {
     const m = new Map<string, string>();
@@ -198,9 +258,13 @@ export default function App() {
     for (const j of records) m.set(j.id, "professional");
     for (const a of academics) m.set(a.id, "academic");
     for (const d of drops) m.set(d.id, "professional");
+    for (const l of outreach.links) m.set(l.id, l.kind === "job" ? "professional" : "academic");
     return m;
-  }, [records, academics, drops]);
-  const events = useMemo(() => schedule(plan, records, academics, now), [plan, records, academics, now]);
+  }, [records, academics, drops, outreach.links]);
+  const events = useMemo(
+    () => schedule(plan, records, academics, now, undefined, outreach.links),
+    [plan, records, academics, now, outreach.links],
+  );
 
   /* ---------- calendar ---------- */
   async function act(op: Op) {
@@ -300,11 +364,22 @@ export default function App() {
      once the undo window has passed. Nothing is ever deleted automatically. */
   const UNDO_SECONDS = 8;
   const [confirming, confirmPurge] = useState<{ id: string; label: string } | null>(null);
-  const [undo, setUndo] = useState<{ id: string; label: string; left: number } | null>(null);
+  const [undo, setUndo] = useState<{ id: string; label: string; left: number; action?: Action } | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
-  async function commitPurge(id: string) {
+  async function commitPurge(id: string, action?: Action) {
     window.clearInterval(undoTimer.current);
     setUndo(null);
+    if (action) {
+      if (native) await run(action);
+      else if (action.kind === "Unshelve")
+        setOutreach((o) => ({
+          ...o,
+          categories: o.categories.filter((c) => c.id !== id),
+          templates: o.templates.filter((t) => t.id !== id && t.category !== id),
+        }));
+      else if (action.kind === "Unkeep") setOutreach((o) => ({ ...o, links: o.links.filter((l) => l.id !== id) }));
+      return;
+    }
     if (native) await run({ kind: "Purge", id });
     else {
       setRecords((rs) => rs.filter((j) => j.id !== id));
@@ -312,18 +387,18 @@ export default function App() {
       setDrops((ds) => ds.filter((d) => d.id !== id));
     }
   }
-  function startPurge(id: string, label: string) {
-    if (undo) void commitPurge(undo.id);
+  function startPurge(id: string, label: string, action?: Action) {
+    if (undo) void commitPurge(undo.id, undo.action);
     confirmPurge(null);
-    openPanel("");
-    setUndo({ id, label, left: UNDO_SECONDS });
+    if (!action) openPanel("");
+    setUndo({ id, label, left: UNDO_SECONDS, action });
     window.clearInterval(undoTimer.current);
     undoTimer.current = window.setInterval(() => {
       setUndo((u) => (u ? { ...u, left: u.left - 1 } : u));
     }, 1000);
   }
   useEffect(() => {
-    if (undo && undo.left <= 0) void commitPurge(undo.id);
+    if (undo && undo.left <= 0) void commitPurge(undo.id, undo.action);
   }, [undo]);
   function cancelPurge() {
     window.clearInterval(undoTimer.current);
@@ -341,15 +416,26 @@ export default function App() {
     );
     return true;
   }
-  const [jobForm, setJobForm] = useState<{ job?: Job; company?: string } | null>(null);
+  const [jobForm, setJobForm] = useState<{ job?: Job; company?: string; link?: SavedLink } | null>(null);
+  const [fromLink, setFromLink] = useState<SavedLink | null>(null);
+  /** After a record is made from a saved link, the link points at it. */
+  async function linkMade(link: SavedLink | null | undefined, record: string) {
+    if (link?.id && record) await run({ kind: "Keep", link: { ...link, record } });
+  }
   async function saveJob(
     draft: Draft,
     id: string | undefined,
-    uploads: { field: string; filename: string; encoded: string }[],
+    all: { field: string; filename: string; encoded: string }[],
   ) {
     const before = new Set(records.map((j) => j.id));
+    const advert = all.find((u) => u.field === "advert");
+    const uploads = all.filter((u) => u.field !== "advert");
     if (native) {
       if (!(await run({ kind: "Save", draft, id: id ?? null, uploads }))) return false;
+      const saved = id ?? latest.current.find((j) => !before.has(j.id))?.id;
+      if (advert && saved)
+        await run({ kind: "Document", filename: advert.filename, category: "Other", encoded: advert.encoded, targets: [saved] });
+      if (!id && saved) await linkMade(jobForm?.link, saved);
     } else if (id) {
       setRecords((rs) =>
         rs.map((j) => (j.id === id ? { ...j, ...draft, history: [stamp() + "Edited · " + draft.status, ...j.history] } : j)),
@@ -502,7 +588,11 @@ export default function App() {
     openPanel("");
   }
   function openRecord(id: string) {
-    openPanel(id);
+    const link = outreach.links.find((l) => l.id === id);
+    if (link) {
+      setTrack(link.kind === "job" ? "professional" : "academic");
+      go("Saved links");
+    } else openPanel(id);
   }
   useEffect(() => {
     document.getElementById("page-heading")?.focus();
@@ -584,6 +674,14 @@ export default function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
 
+  /* Exchange rates: saved copy first, a new download at most about once a day. */
+  useEffect(() => {
+    if (!native || !ready) return;
+    invoke<Rates>("exchange_rates", { refresh: false })
+      .then(setRates)
+      .catch(() => setRates(null));
+  }, [native, ready]);
+
   const ctx: Ctx = {
     native,
     busy,
@@ -629,6 +727,26 @@ export default function App() {
     openLink: (url) => void openExternal(url, native).catch((e) => message(String(e))),
     exportIcs,
     background: native ? { on: background, set: toggleBackground } : undefined,
+    outreach,
+    writeEmail: (ids) => {
+      openPanel("");
+      setWriting(ids);
+    },
+    addFromLink: (kind, link) => {
+      openPanel("");
+      if (kind === "job") setJobForm({ link: link ?? { id: "", kind, url: "", note: "", apply_by: "", added: "", record: "" } });
+      else {
+        const record = newRecord("PhD");
+        if (link?.apply_by) record.body.fields["Submission deadline"] = link.apply_by;
+        setFromLink(link ?? { id: "", kind, url: "", note: "", apply_by: "", added: "", record: "" });
+        setAcademicForm(record);
+      }
+    },
+    rates,
+    home: plan.currency ?? DEFAULT_HOME,
+    mine: plan.placeholders ?? {},
+    deleteLater: (id, label, action) => startPurge(id, label, action),
+    hidden: new Set(undo?.action ? [undo.id] : []),
   };
 
   const overdue = events.filter((e) => e.kind !== "Reminder" && (e.state === "Overdue" || e.state === "Today")).length;
@@ -650,6 +768,14 @@ export default function App() {
             : "Jobs and internships",
     },
     Calendar: { switcher: "both", sub: "Deadlines, interviews, follow-ups and your own tasks" },
+    "Saved links": {
+      switcher: "pair",
+      sub: ctx.pair === "academic" ? "Programs to look at later, with their deadlines" : "Jobs to look at later, with apply-by dates",
+    },
+    Templates: {
+      switcher: "pair",
+      sub: ctx.pair === "academic" ? "Emails to professors and programs, ready to fill in" : "Emails for each kind of role, ready to fill in",
+    },
     Documents: { switcher: "both", sub: "Every file, and where you used it" },
     Insights: { switcher: "both", sub: "How your applications are going" },
     Organizations: {
@@ -717,7 +843,7 @@ export default function App() {
           <PageHeader title={page === "Trash" ? "Trash & archive" : page} sub={heads[page].sub} switcher={heads[page].switcher} />
           {!native && <p className="practice">Practice mode · records disappear when you reload or close the browser.</p>}
           {prompting && <p role="status" className="toast">Waiting for the file window… it may be behind ApplyTrack.</p>}
-          {notice && !jobForm && !academicForm && !dropForm && (
+          {notice && !jobForm && !academicForm && !dropForm && !writing.length && (
             <p role="status" className="toast">
               {notice}
               <button className="link" onClick={() => message("")}>
@@ -741,7 +867,7 @@ export default function App() {
           )}
           {undo && (
             <p role="status" className="toast">
-              Deleted “{undo.label}” forever.
+              {undo.action ? `Deleted “${undo.label}”.` : `Deleted “${undo.label}” forever.`}
               <button className="link" onClick={cancelPurge}>
                 Undo ({undo.left})
               </button>
@@ -773,6 +899,8 @@ export default function App() {
                 ) : (
                   <JobsPage preset={preset} />
                 ))}
+              {page === "Templates" && <TemplatesPage />}
+              {page === "Saved links" && <SavedLinksPage />}
               {page === "Calendar" && (
                 <Planner
                   initialFilter={preset.calendar ?? ""}
@@ -877,6 +1005,7 @@ export default function App() {
           open={!!jobForm}
           job={jobForm?.job}
           company={jobForm?.company}
+          link={jobForm?.link}
           onClose={() => setJobForm(null)}
           save={saveJob}
           error={jobForm ? notice : ""}
@@ -889,7 +1018,17 @@ export default function App() {
           save={saveDrop}
           error={dropForm ? notice : ""}
         />
-        <AcademicEditor open={!!academicForm} initial={academicForm ?? undefined} onClose={() => setAcademicForm(null)} />
+        <AcademicEditor
+          open={!!academicForm}
+          initial={academicForm ?? undefined}
+          link={fromLink ?? undefined}
+          onSaved={(id) => void linkMade(fromLink, id)}
+          onClose={() => {
+            setAcademicForm(null);
+            setFromLink(null);
+          }}
+        />
+        <Compose ids={writing} onClose={() => setWriting([])} />
         {taskDraft && (
           <Modal
             open
