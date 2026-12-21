@@ -94,6 +94,8 @@ All screenshots use made-up sample records.
 
 ![Templates page with categories on the left and template cards with highlighted placeholders](docs/images/templates.png)
 
+![Your CVs on the Documents page: one card per general CV with Replace, View and Versions](docs/images/cvs.png)
+
 **Write email**: a template filled for one professor, ready to open in Gmail or your mail app.
 
 ![Write email window with the filled-in email and the placeholders still to fill](docs/images/write-email.png)
