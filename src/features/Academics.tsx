@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import LinkFill, { type Fetched } from "./LinkFill";
 import { DeadlineField, When } from "../ui/when";
+import { PapersPage, ProfessorPapers } from "./Papers";
 import { EmailLog } from "./EmailLog";
 import { Approx } from "./Approx";
 import { localDay } from "./deadline";
@@ -212,6 +213,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
     },
   );
   const { sub, kw, group, country, degree } = filters;
+  const [paperView, setPaperView] = useState(preset.sub === "Papers");
   const setGroup = (v: string) => setFilter("group", v);
   const setCountry = (v: string) => setFilter("country", v);
   const setDegree = (v: string) => setFilter("degree", v);
@@ -246,19 +248,29 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
   }
   const add = () => app.newAcademic(sub);
   const [many, pickMany] = useState(false);
+  const switcher = (
+    <Segmented<Sub | "Papers">
+      label="Academic records"
+      value={paperView ? "Papers" : sub}
+      onChange={(k) => {
+        setPaperView(k === "Papers");
+        if (k !== "Papers") tab(k);
+      }}
+      options={[
+        ...(["PhD", "Scholarship", "Professor"] as Sub[]).map((k) => ({
+          value: k,
+          label: kindNames[k],
+          count: live.filter((a) => a.kind === k).length,
+        })),
+        { value: "Papers" as const, label: "Papers", count: app.papers.filter((p) => !app.hidden.has(p.id)).length },
+      ]}
+    />
+  );
+  if (paperView) return <PapersPage switcher={switcher} />;
   return (
     <>
       <div className="toolbar">
-        <Segmented<Sub>
-          label="Academic records"
-          value={sub}
-          onChange={tab}
-          options={(["PhD", "Scholarship", "Professor"] as Sub[]).map((k) => ({
-            value: k,
-            label: kindNames[k],
-            count: live.filter((a) => a.kind === k).length,
-          }))}
-        />
+        {switcher}
         <KeywordSearch
           label="Search academic records"
           placeholder="Search names, universities, tags or notes · Enter adds another keyword"
@@ -901,6 +913,7 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
           )}
         </>
       )}
+      {a.kind === "Professor" && <ProfessorPapers record={a.id} />}
       <EmailLog target={a.id} />
       {related.length > 0 && (
         <>
@@ -1039,7 +1052,7 @@ function Files({
 }
 
 /** Picks several linked records, shown as removable chips. */
-function LinkPicker({
+export function LinkPicker({
   label,
   options,
   value,

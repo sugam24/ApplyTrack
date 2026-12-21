@@ -95,7 +95,14 @@ function Writer({
   const templates = app.outreach.templates.filter((t) => t.category === category && !app.hidden.has(t.id));
   const [templateId, setTemplateId] = useState("");
   const template: Template | undefined = templates.find((t) => t.id === templateId);
-  const values = useMemo(() => valuesFor(record, { academics: app.academics, mine: app.mine }), [record, app.academics, app.mine]);
+  // {paper_title} can be picked from the papers reviewed for this professor:
+  // then it stays open to choose, instead of taking a value saved in Your details.
+  const papers = app.papers.filter((p) => p.records.includes(record.id) && p.status !== "to_read");
+  const values = useMemo(() => {
+    const v = valuesFor(record, { academics: app.academics, mine: app.mine });
+    if (papers.length) delete v.paper_title;
+    return v;
+  }, [record, app.academics, app.mine, papers.length]);
   const [to, setTo] = useState(recipientOf(record));
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -306,6 +313,7 @@ function Writer({
                     }
                   }}
                   placeholder={"Value for " + h.replace(/_/g, " ")}
+                  list={h === "paper_title" && papers.length ? "compose-papers" : undefined}
                 />
               </label>
               <button type="button" disabled={!fills[h]?.trim()} onClick={() => put(h, fills[h].trim())}>
@@ -316,6 +324,13 @@ function Writer({
               </button>
             </div>
           ))}
+          {holes.includes("paper_title") && papers.length > 0 && (
+            <datalist id="compose-papers">
+              {papers.map((p) => (
+                <option key={p.id} value={p.title} />
+              ))}
+            </datalist>
+          )}
           <div className="mailpreview">
             <p>
               <b>Subject:</b> <Marked text={subject} />

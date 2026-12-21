@@ -2523,6 +2523,10 @@ mod tests {
         assert_eq!(changes[0].added, "Junior Data Engineer (Kathmandu)");
         store.change(Action::ChangeState { id: changes[0].id.clone(), state: "seen".into() })?;
         assert!(crate::watch::detect("https://www.linkedin.com/company/x/jobs", &get).is_err());
+        let gone = |_: &str, _: crate::fetch::Want| -> Result<String> { Ok("<html><head><title>Page Not Found | Example</title></head><body>Sorry</body></html>".into()) };
+        assert!(crate::watch::detect("https://www.example.com/careers", &gone).unwrap_err().to_string().contains("not found"));
+        let empty = |u: &str, _: crate::fetch::Want| -> Result<String> { Ok(if u.contains("lever") { "[]".into() } else { String::new() }) };
+        assert!(crate::watch::detect("https://jobs.lever.co/quiet-co", &empty)?.note.contains("no open roles"));
         Ok(())
     }
 

@@ -33,7 +33,7 @@ pub struct Fetched {
     pub text: String,
 }
 
-const UA: &str = "ApplyTrack/1.6 (reads one public page on request)";
+const UA: &str = "ApplyTrack/1.8 (reads one public page on request)";
 const LIMIT: usize = 3_000_000;
 const BOARD_LIMIT: usize = 25_000_000;
 

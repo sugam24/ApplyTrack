@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Bookmark,
+  Radar,
   Building2,
   CalendarDays,
   Check,
@@ -32,6 +33,9 @@ import Vault, { encode, guessKind, type Doc } from "./features/Vault";
 import Viewer from "./features/Viewer";
 import CvLibrary from "./features/CvLibrary";
 import { noLibrary, type Library } from "./features/cvs";
+import WatchPage from "./features/Watch";
+import { due, noWatching, type Role, type Watching } from "./features/watch";
+import type { Paper } from "./features/papers";
 import { describe } from "./features/Attach";
 import Privacy, { checkPrivacyBridge } from "./features/Privacy";
 import Gmail, { useGmail } from "./features/Gmail";
@@ -63,6 +67,7 @@ const icons: Record<Page, typeof LayoutDashboard> = {
   Dashboard: LayoutDashboard,
   Applications: ClipboardList,
   "Saved links": Bookmark,
+  "Company watch": Radar,
   Templates: MailPlus,
   Calendar: CalendarDays,
   Documents: Files,
@@ -79,7 +84,7 @@ export const GMAIL = false;
 const labels: Partial<Record<Page, string>> = { Trash: "Trash & archive" };
 /** Sidebar: daily work first, then understanding, then housekeeping. */
 const sections: [string, Page[]][] = [
-  ["Track", ["Dashboard", "Applications", "Saved links", "Templates", "Calendar", "Documents"]],
+  ["Track", ["Dashboard", "Applications", "Saved links", "Company watch", "Templates", "Calendar", "Documents"]],
   ["Understand", ["Insights", "Organizations"]],
   ["Manage", ["Import & export", "Trash"]],
   ["Setup", GMAIL ? ["Gmail", "Privacy", "Settings"] : ["Settings"]],
@@ -92,6 +97,8 @@ type Workspace = {
   drops?: CvDrop[];
   outreach?: Outreach;
   cvs?: Library;
+  watching?: Watching;
+  papers?: Paper[];
   plan: Plan;
   documents: Doc[];
   folder: string;
@@ -132,6 +139,9 @@ export default function App() {
   const [drops, setDrops] = useState<CvDrop[]>([]);
   const [outreach, setOutreach] = useState<Outreach>(noOutreach);
   const [cvs, setCvs] = useState<Library>(noLibrary);
+  const [watching, setWatching] = useState<Watching>(noWatching);
+  const [papers, setPapers] = useState<Paper[]>([]);
+  const [checking, setChecking] = useState(false);
   const [rates, setRates] = useState<Rates | null>(null);
   const [writing, setWriting] = useState<string[]>([]);
   const [plan, setPlan] = useState<Plan>(initial);
@@ -203,18 +213,7 @@ export default function App() {
     setPrompting(["Export", "Import", "LocalRestore"].includes(action.kind));
     message("");
     try {
-      const data = await invoke<Workspace>("records", { action });
-      setFolder(data.folder);
-      setRecords(data.jobs);
-      latest.current = data.jobs;
-      setPlan(data.plan);
-      lastBackup(data.verified);
-      setDocs(data.documents);
-      setAcademics(data.academics);
-      setDrops(data.drops ?? []);
-      setOutreach(data.outreach ?? noOutreach);
-      setCvs(data.cvs ?? noLibrary);
-      setReady(true);
+      take(await invoke<Workspace>("records", { action }));
       if (["Import", "LocalRestore"].includes(action.kind)) {
         void mail.run("Status");
         message("Backup restored. Your previous records are in Backups.");
@@ -233,6 +232,22 @@ export default function App() {
       setBusy(false);
       setPrompting(false);
     }
+  }
+  /** Shows what the desktop side sent back after any change. */
+  function take(data: Workspace) {
+      setFolder(data.folder);
+      setRecords(data.jobs);
+      latest.current = data.jobs;
+      setPlan(data.plan);
+      lastBackup(data.verified);
+      setDocs(data.documents);
+      setAcademics(data.academics);
+      setDrops(data.drops ?? []);
+      setOutreach(data.outreach ?? noOutreach);
+      setCvs(data.cvs ?? noLibrary);
+      setWatching(data.watching ?? noWatching);
+      setPapers(data.papers ?? []);
+      setReady(true);
   }
   // A message while a window is open shows inside that window, not behind it.
   const [noticeIn, setNoticeIn] = useState<Element | null>(null);
@@ -430,7 +445,7 @@ export default function App() {
     );
     return true;
   }
-  const [jobForm, setJobForm] = useState<{ job?: Job; company?: string; link?: SavedLink } | null>(null);
+  const [jobForm, setJobForm] = useState<{ job?: Job; company?: string; link?: SavedLink; role?: Role } | null>(null);
   const [fromLink, setFromLink] = useState<SavedLink | null>(null);
   /** After a record is made from a saved link, the link points at it. */
   async function linkMade(link: SavedLink | null | undefined, record: string) {
@@ -450,6 +465,8 @@ export default function App() {
       if (advert && saved)
         await run({ kind: "Document", filename: advert.filename, category: "Other", encoded: advert.encoded, targets: [saved] });
       if (!id && saved) await linkMade(jobForm?.link, saved);
+      const role = jobForm?.role;
+      if (!id && saved && role) await run({ kind: "RoleState", watch: role.watch, key: role.key, state: "added" });
     } else if (id) {
       setRecords((rs) =>
         rs.map((j) => (j.id === id ? { ...j, ...draft, history: [stamp() + "Edited · " + draft.status, ...j.history] } : j)),
@@ -651,6 +668,41 @@ export default function App() {
     const timer = window.setInterval(() => void run({ kind: "Load" }), 60 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, [ready, native, records.length, academics.length, plan.tasks.length, docs.length]);
+  /* ---------- watched companies: once a day while ApplyTrack runs ---------- */
+  async function checkWatches(list: string[]) {
+    // No ids: every company not checked today, such as one just added.
+    const ids = list.length ? list : due(latestWatches.current, new Date());
+    if (!native || !ids.length || checkingRef.current) return;
+    checkingRef.current = true;
+    setChecking(true);
+    try {
+      const data = await invoke<Workspace>("check_watches", { ids });
+      if (!pending.current) take(data);
+      else setTimeout(() => void run({ kind: "Load" }), 1000);
+    } catch (e) {
+      message(String(e));
+    } finally {
+      checkingRef.current = false;
+      setChecking(false);
+    }
+  }
+  const checkingRef = useRef(false);
+  const watchCount = watching.watches.length;
+  useEffect(() => {
+    if (!native || !ready || !watchCount) return;
+    const daily = () => {
+      const ids = due(latestWatches.current, new Date());
+      if (ids.length) void checkWatches(ids);
+    };
+    const first = window.setTimeout(daily, 20 * 1000);
+    const timer = window.setInterval(daily, 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
+  }, [native, ready, watchCount]);
+  const latestWatches = useRef(watching.watches);
+  latestWatches.current = watching.watches;
   const pageRef = useRef(page);
   pageRef.current = page;
   useEffect(() => {
@@ -756,6 +808,15 @@ export default function App() {
         setAcademicForm(record);
       }
     },
+    watching,
+    checking,
+    checkWatches,
+    addRole: (role) => {
+      openPanel("");
+      const company = watching.watches.find((w) => w.id === role.watch)?.name;
+      setJobForm({ company, role, link: { id: "", kind: "job", url: role.url, note: "", apply_by: "", added: "", record: "" } });
+    },
+    papers,
     rates,
     home: plan.currency ?? DEFAULT_HOME,
     mine: plan.placeholders ?? {},
@@ -786,6 +847,9 @@ export default function App() {
     "Saved links": {
       switcher: "pair",
       sub: ctx.pair === "academic" ? "Programs to look at later, with their deadlines" : "Jobs to look at later, with apply-by dates",
+    },
+    "Company watch": {
+      sub: "New roles at companies you choose, checked once a day",
     },
     Templates: {
       switcher: "pair",
@@ -930,6 +994,7 @@ export default function App() {
                 ))}
               {page === "Templates" && <TemplatesPage />}
               {page === "Saved links" && <SavedLinksPage />}
+              {page === "Company watch" && <WatchPage />}
               {page === "Calendar" && (
                 <Planner
                   initialFilter={preset.calendar ?? ""}
@@ -1037,6 +1102,7 @@ export default function App() {
           open={!!jobForm}
           job={jobForm?.job}
           company={jobForm?.company}
+          title={jobForm?.role?.title}
           link={jobForm?.link}
           onClose={() => setJobForm(null)}
           save={saveJob}

@@ -445,6 +445,8 @@ fn page_name(html: &str, url: &tauri::Url) -> String {
 
 /// Works out how to watch a career page: its public job list when there is
 /// one (named by the link or embedded in the page), else the page's text.
+const EMPTY: &str = "This list has no open roles right now. That is fine if the company is not hiring; if it moved its jobs elsewhere, paste its careers page instead.";
+
 pub fn detect(raw: &str, get: &dyn Fn(&str, Want) -> Result<String>) -> Result<Detected> {
     let url = tauri::Url::parse(raw.trim()).map_err(|_| "Paste a full web address that starts with https://")?;
     if let Some(site) = url.host_str().and_then(fetch::walled) {
@@ -452,9 +454,15 @@ pub fn detect(raw: &str, get: &dyn Fn(&str, Want) -> Result<String>) -> Result<D
     }
     if let Some((method, board)) = board_of(&url) {
         let (list, name) = roles(&method, &board, get)?;
-        return Ok(Detected { count: list.len(), name, note: String::new(), method, board });
+        let note = if list.is_empty() { EMPTY.to_owned() } else { String::new() };
+        return Ok(Detected { count: list.len(), name, note, method, board });
     }
     let html = get(url.as_str(), Want::Page)?;
+    static TITLE: OnceLock<Regex> = OnceLock::new();
+    let title = re(&TITLE, r"(?is)<title[^>]*>(.*?)</title>").captures(&html).map(|c| fetch::text_of(&c[1]).to_lowercase()).unwrap_or_default();
+    if title.contains("not found") || title.starts_with("404") || title.contains("page does not exist") {
+        return Err("This page says it was not found. Open the company's careers page in your browser and paste its address.".into());
+    }
     for (method, board) in embedded(&html).into_iter().take(3) {
         if let Ok((list, name)) = roles(&method, &board, get) {
             let name = if name.is_empty() { page_name(&html, &url) } else { name };
@@ -611,7 +619,12 @@ pub fn apply(tx: &Connection, id: &str, outcome: Outcome) -> Result<usize> {
                 }
             }
             let fits: i64 = tx.query_row("SELECT count(*) FROM watch_roles WHERE watch=? AND matched=1 AND last_seen=?", params![id, at], |r| r.get(0))?;
-            format!("{total} open roles, {fits} fit your keywords, {fresh} new")
+            let roles = if total == 1 { "1 open role".to_owned() } else { format!("{total} open roles") };
+            if keywords.trim().is_empty() && places.trim().is_empty() {
+                format!("{roles}, {fresh} new")
+            } else {
+                format!("{roles}, {fits} fit your filters, {fresh} new")
+            }
         }
         Outcome::Page { text } => {
             let text = fetch::clip(&text, 200_000);
@@ -710,5 +723,36 @@ mod tests {
         let new = "Careers at Example\nOpen positions\nAccountant (Kathmandu)\nData Engineer (Lalitpur)\nUpdated 5 days ago\n13 openings\nData Engineer (Lalitpur)";
         assert_eq!(added(old, new), vec!["Data Engineer (Lalitpur)".to_owned()]);
         assert!(added(old, old).is_empty());
+    }
+
+    /// Reads real public career pages and job lists, listed one per line in
+    /// the file named by LIVE_URLS, and prints what a watch would find. Only
+    /// plain GETs are made; nothing is saved.
+    #[test]
+    #[ignore = "Downloads real pages; run by hand"]
+    fn live_boards() {
+        let list = std::fs::read_to_string(std::env::var("LIVE_URLS").unwrap()).unwrap();
+        let get = |u: &str, w: crate::fetch::Want| crate::fetch::get(u, w);
+        for url in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            match detect(url, &get) {
+                Ok(d) => {
+                    println!("=== {url}\n{} {} \"{}\" {} roles {}", d.method, d.board, d.name, d.count, d.note);
+                    let w = Watch { name: d.name, url: url.into(), method: d.method, board: d.board, ..Default::default() };
+                    match check(&w, &get) {
+                        Outcome::Roles { roles } => {
+                            let dated = roles.iter().filter(|r| !r.posted.is_empty()).count();
+                            let placed = roles.iter().filter(|r| !r.location.is_empty()).count();
+                            println!("  {} roles, {dated} dated, {placed} with a place", roles.len());
+                            for r in roles.iter().take(3) {
+                                println!("  - {} | {} | {} | {}", r.title, r.location, r.posted, r.url);
+                            }
+                        }
+                        Outcome::Page { text } => println!("  page text {} lines; first: {:?}", lines(&text).len(), lines(&text).into_iter().take(4).collect::<Vec<_>>()),
+                        Outcome::Failed { message } => println!("  CHECK FAILED {message}"),
+                    }
+                }
+                Err(e) => println!("=== {url}\nERROR {e}"),
+            }
+        }
     }
 }

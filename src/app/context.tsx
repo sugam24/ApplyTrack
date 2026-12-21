@@ -20,11 +20,14 @@ import {
   type TrackView,
 } from "../features/status";
 import { Segmented, Select, type Option } from "../ui/controls";
+import type { Role, Watching } from "../features/watch";
+import type { Paper } from "../features/papers";
 
 export type Page =
   | "Dashboard"
   | "Applications"
   | "Saved links"
+  | "Company watch"
   | "Templates"
   | "Calendar"
   | "Documents"
@@ -115,6 +118,16 @@ export type Ctx = {
   deleteLater: (id: string, label: string, action: Action) => void;
   /** Ids waiting for their undo time to pass; pages hide them. */
   hidden: Set<string>;
+  /** Companies watched for new roles or page changes. */
+  watching: Watching;
+  /** True while job lists are being read. */
+  checking: boolean;
+  /** Reads the job lists or pages of these watched companies now; none given: those not checked today. */
+  checkWatches: (ids: string[]) => void;
+  /** Opens the job form for a role found on a watched job list. */
+  addRole: (role: Role) => void;
+  /** Paper reviews, linked to professors. */
+  papers: Paper[];
 };
 export const AppContext = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppContext);

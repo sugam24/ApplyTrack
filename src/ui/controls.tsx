@@ -959,7 +959,11 @@ export function Modal({
         const words = (n: HTMLElement) => n.innerText ?? n.textContent ?? "";
         let text = words(f);
         for (const n of f.querySelectorAll<HTMLElement>('[role="alert"], .callout, .popover')) text = text.replace(words(n), "");
-        return values.join("\u0001") + "\u0002" + text.replace(/\s+/g, " ").trim();
+        // Choices made with buttons, such as a segmented control or a star rating.
+        const picked = [...f.querySelectorAll<HTMLElement>('[aria-checked="true"], [aria-pressed="true"]')]
+          .filter((n) => !n.closest(".popover"))
+          .map((n) => n.getAttribute("aria-label") || words(n));
+        return values.join("\u0001") + "\u0002" + text.replace(/\s+/g, " ").trim() + "\u0002" + picked.join("\u0001");
       })
       .join("\u0003");
   };

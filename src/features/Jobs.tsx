@@ -608,6 +608,7 @@ export function JobForm({
   open,
   job,
   company: presetCompany,
+  title: presetTitle,
   link,
   onClose,
   save,
@@ -616,6 +617,8 @@ export function JobForm({
   open: boolean;
   job?: Job;
   company?: string;
+  /** A role title already known, such as one found on a watched job list. */
+  title?: string;
   /** Start from a link: read it right away when it holds an address. */
   link?: SavedLink;
   onClose: () => void;
@@ -796,7 +799,7 @@ export function JobForm({
               />
             </Field>
             <Field label="Role">
-              <input name="title" defaultValue={job?.title} maxLength={250} required pattern=".*\S.*" />
+              <input name="title" defaultValue={job?.title ?? presetTitle} maxLength={250} required pattern=".*\S.*" />
             </Field>
             <Field label="Status">
               <Select
