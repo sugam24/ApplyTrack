@@ -150,7 +150,8 @@ pub fn get(raw: &str, want: Want) -> Result<String> {
             .build()?;
         let accept = match want {
             Want::Page => "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
-            _ => "application/json",
+            Want::Json => "application/json",
+            Want::BigJson => "application/json, application/xml;q=0.9",
         };
         let response = client
             .get(url.clone())
@@ -285,28 +286,39 @@ pub fn find_date(text: &str, today: chrono::NaiveDate) -> Option<(String, bool)>
     static DMY_DOTS: OnceLock<Regex> = OnceLock::new();
     static DMY: OnceLock<Regex> = OnceLock::new();
     static MDY: OnceLock<Regex> = OnceLock::new();
-    let mut best: Option<(usize, String, bool)> = None;
-    let mut offer = |at: usize, d: Option<NaiveDate>, sure: bool| {
+    static DM_DOTS: OnceLock<Regex> = OnceLock::new();
+    // Every date found: where it starts and ends, the day, and whether the year was written.
+    let mut all: Vec<(usize, usize, NaiveDate, bool)> = Vec::new();
+    let mut offer = |at: (usize, usize), d: Option<NaiveDate>, sure: bool| {
         if let Some(d) = d {
-            if best.as_ref().is_none_or(|b| at < b.0) {
-                best = Some((at, d.to_string(), sure));
+            if !all.iter().any(|x| x.0 <= at.0 && at.0 < x.1) {
+                all.push((at.0, at.1, d, sure));
             }
         }
     };
+    let span = |m: regex::Match| (m.start(), m.end());
     for c in re(&ISO, r"\b(20[2-4][0-9])-([01]?[0-9])-([0-3]?[0-9])\b").captures_iter(text) {
-        offer(c.get(0)?.start(), NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?), true);
+        offer(span(c.get(0)?), NaiveDate::from_ymd_opt(c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?), true);
     }
     for c in re(&DMY_DOTS, r"\b([0-3]?[0-9])\.([01]?[0-9])\.(20[2-4][0-9])\b").captures_iter(text) {
-        offer(c.get(0)?.start(), NaiveDate::from_ymd_opt(c[3].parse().ok()?, c[2].parse().ok()?, c[1].parse().ok()?), true);
+        offer(span(c.get(0)?), NaiveDate::from_ymd_opt(c[3].parse().ok()?, c[2].parse().ok()?, c[1].parse().ok()?), true);
     }
     let next = |m: u32, d: u32| -> Option<NaiveDate> {
         let this = NaiveDate::from_ymd_opt(today.year(), m, d)?;
         if this >= today { Some(this) } else { NaiveDate::from_ymd_opt(today.year() + 1, m, d) }
     };
+    // "31.05." with no year, as German pages write periods ("01.02. – 31.05.").
+    for c in re(&DM_DOTS, r"\b([0-3]?[0-9])\.([01]?[0-9])\.").captures_iter(text) {
+        let m0 = c.get(0)?;
+        if text[m0.end()..].starts_with(|ch: char| ch.is_ascii_digit()) {
+            continue;
+        }
+        offer(span(m0), next(c[2].parse().ok()?, c[1].parse().ok()?), false);
+    }
     for c in re(&DMY, r"(?i)\b([0-3]?[0-9])(?:st|nd|rd|th)?\.?\s+(?:of\s+)?([a-zäöü]{3,9})\.?,?(?:\s+(20[2-4][0-9]))?\b").captures_iter(text) {
         let Some(m) = month(&c[2]) else { continue };
         let d: u32 = c[1].parse().ok()?;
-        let at = c.get(0)?.start();
+        let at = span(c.get(0)?);
         match c.get(3) {
             Some(y) => offer(at, NaiveDate::from_ymd_opt(y.as_str().parse().ok()?, m, d), true),
             None => offer(at, next(m, d), false),
@@ -315,13 +327,88 @@ pub fn find_date(text: &str, today: chrono::NaiveDate) -> Option<(String, bool)>
     for c in re(&MDY, r"(?i)\b([a-z]{3,9})\.?\s+([0-3]?[0-9])(?:st|nd|rd|th)?,?(?:\s+(20[2-4][0-9]))?\b").captures_iter(text) {
         let Some(m) = month(&c[1]) else { continue };
         let d: u32 = c[2].parse().ok()?;
-        let at = c.get(0)?.start();
+        let at = span(c.get(0)?);
         match c.get(3) {
             Some(y) => offer(at, NaiveDate::from_ymd_opt(y.as_str().parse().ok()?, m, d), true),
             None => offer(at, next(m, d), false),
         }
     }
-    best.map(|(_, d, sure)| (d, sure))
+    all.sort_by_key(|x| x.0);
+    let first = all.first()?;
+    // A period ("1 February – 31 May", "Nov 1 to Dec 15") ends on its last day.
+    let pick = match all.get(1) {
+        Some(second) if second.0 >= first.1 && {
+            let gap = text[first.1..second.0].trim().to_lowercase();
+            gap.len() <= 8 && ["–", "-", "—", "to", "until", "bis"].iter().any(|w| gap == *w || gap.trim_end_matches(':') == *w)
+        } => second,
+        _ => first,
+    };
+    Some((pick.2.to_string(), pick.3))
+}
+
+/// The date that follows one of the words in a line ("opens 1 Sept, deadline
+/// 15 Dec" gives 15 Dec for "deadline"), else the line's first date.
+fn date_near(line: &str, words: &[&str], today: chrono::NaiveDate) -> Option<(String, bool)> {
+    let low = line.to_ascii_lowercase();
+    words
+        .iter()
+        .filter_map(|w| low.find(w))
+        .min()
+        .and_then(|at| find_date(&line[at..], today))
+        .or_else(|| find_date(line, today))
+}
+
+/// A deadline line: one with a keyword and a date, or a heading with a
+/// keyword whose date is on one of the next two lines.
+fn deadline_line(text: &str, words: &[&str], today: chrono::NaiveDate) -> Option<(String, Option<(String, bool)>)> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    for (i, l) in lines.iter().enumerate() {
+        let low = l.to_ascii_lowercase();
+        if l.len() <= 3 || !words.iter().any(|w| low.contains(w)) {
+            continue;
+        }
+        if let Some(d) = date_near(l, words, today) {
+            return Some((clip(l, 300), Some(d)));
+        }
+        if l.chars().count() < 90 {
+            let joined = lines[i..lines.len().min(i + 3)].join(" / ");
+            if let Some(d) = find_date(&joined, today) {
+                return Some((clip(&joined, 300), Some(d)));
+            }
+        }
+    }
+    None
+}
+
+/// The first line that mentions one of the words and passes `ok`, shortened.
+/// Headings such as "Application deadlines" alone are skipped this way.
+fn line_where(text: &str, words: &[&str], ok: &dyn Fn(&str) -> bool) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|l| {
+            let low = l.to_lowercase();
+            l.len() > 3 && words.iter().any(|w| low.contains(w)) && ok(l)
+        })
+        .map(|l| clip(l, 300))
+}
+
+/// Says whether a line gives an amount or says there is none.
+fn has_amount(l: &str) -> bool {
+    let low = l.to_lowercase();
+    l.chars().any(|c| c.is_ascii_digit()) && (l.contains(['€', '$', '£']) || ["eur", "usd", "gbp", "fee", "contribution", "tuition"].iter().any(|w| low.contains(w)))
+        || ["no tuition", "free of charge", "tuition-free", "keine studiengebühren", "none"].iter().any(|w| low.contains(w))
+}
+
+/// The choices the job form offers, from the many ways boards write them.
+fn normal(key: &str, v: &str) -> String {
+    let low = v.to_lowercase().replace(['_', ' '], "-");
+    let pick = |pairs: &[(&str, &str)]| pairs.iter().find(|(w, _)| low.contains(w)).map(|(_, n)| (*n).to_owned());
+    match key {
+        "arrangement" => pick(&[("remote", "Remote"), ("telecommute", "Remote"), ("hybrid", "Hybrid"), ("flex", "Hybrid"), ("onsite", "On-site"), ("on-site", "On-site"), ("office", "On-site"), ("in-person", "On-site")]),
+        "employment" => pick(&[("intern", "Internship"), ("werkstudent", "Part-time"), ("working-student", "Part-time"), ("part", "Part-time"), ("full", "Full-time"), ("permanent", "Full-time"), ("contract", "Contract"), ("freelance", "Freelance"), ("temp", "Temporary"), ("befristet", "Temporary"), ("fixed-term", "Temporary")]),
+        _ => None,
+    }
+    .unwrap_or_else(|| v.to_owned())
 }
 
 /// A line of text that mentions one of the words, shortened.
@@ -379,6 +466,10 @@ impl Out {
         if v.is_empty() || self.found.fields.contains_key(key) {
             return;
         }
+        let v = &normal(key, v);
+        if key == "deadline" && !is_day(v) {
+            return;
+        }
         self.found.fields.insert(
             key.into(),
             Field {
@@ -393,6 +484,10 @@ impl Out {
             self.found.text = clip(&t, 200_000);
         }
     }
+}
+
+fn is_day(v: &str) -> bool {
+    chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok()
 }
 
 fn s(v: &Value) -> String {
@@ -415,6 +510,12 @@ pub fn country_name(code: &str) -> String {
         ("NO", "Norway"), ("ES", "Spain"), ("IT", "Italy"), ("PL", "Poland"), ("AU", "Australia"), ("NZ", "New Zealand"),
         ("SG", "Singapore"), ("JP", "Japan"), ("KR", "South Korea"), ("CN", "China"), ("AE", "United Arab Emirates"),
         ("BE", "Belgium"), ("PT", "Portugal"), ("CZ", "Czechia"), ("HK", "Hong Kong"), ("IL", "Israel"), ("BR", "Brazil"),
+        ("TR", "Türkiye"), ("MX", "Mexico"), ("AR", "Argentina"), ("CL", "Chile"), ("CO", "Colombia"), ("ZA", "South Africa"),
+        ("EG", "Egypt"), ("NG", "Nigeria"), ("KE", "Kenya"), ("PK", "Pakistan"), ("BD", "Bangladesh"), ("LK", "Sri Lanka"),
+        ("PH", "Philippines"), ("MY", "Malaysia"), ("TH", "Thailand"), ("VN", "Vietnam"), ("ID", "Indonesia"), ("TW", "Taiwan"),
+        ("SA", "Saudi Arabia"), ("QA", "Qatar"), ("RO", "Romania"), ("HU", "Hungary"), ("GR", "Greece"), ("LU", "Luxembourg"),
+        ("EE", "Estonia"), ("LT", "Lithuania"), ("LV", "Latvia"), ("SK", "Slovakia"), ("SI", "Slovenia"), ("HR", "Croatia"),
+        ("BG", "Bulgaria"), ("UA", "Ukraine"), ("RS", "Serbia"), ("CY", "Cyprus"), ("MT", "Malta"), ("IS", "Iceland"),
     ];
     names
         .iter()
@@ -540,7 +641,8 @@ pub fn smartrecruiters(json: &str, url: &str) -> Result<Fetched> {
     let mut o = Out::new("job", url, src);
     o.put("title", s(&v["name"]), src, true);
     o.put("company", s(&v["company"]["name"]), src, true);
-    o.put("location", s(&v["location"]["fullLocation"]), src, true);
+    let full = s(&v["location"]["fullLocation"]);
+    o.put("location", full.split(',').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", "), src, true);
     o.put("country", country_name(&s(&v["location"]["country"])), src, true);
     o.put("jobId", s(&v["refNumber"]), src, true);
     o.put("employment", s(&v["typeOfEmployment"]["label"]), src, true);
@@ -567,7 +669,14 @@ pub fn workday(json: &str, url: &str) -> Result<Fetched> {
     let src = "Workday";
     let mut o = Out::new("job", url, src);
     o.put("title", s(&info["title"]), src, true);
-    o.put("company", s(&v["hiringOrganization"]["name"]), src, false);
+    // Workday names the hiring entity, often after an internal code ("IN01 NVIDIA …").
+    let org = s(&v["hiringOrganization"]["name"]);
+    let org = match org.split_once(' ') {
+        Some((code, rest)) if code.chars().any(|c| c.is_ascii_digit()) && code.len() <= 6 && !rest.is_empty() => rest.to_owned(),
+        _ => org,
+    };
+    o.put("company", org, src, false);
+    o.put("arrangement", s(&info["remoteType"]), src, false);
     o.put("location", s(&info["location"]), src, true);
     o.put("country", s(&info["country"]["descriptor"]), src, true);
     o.put("jobId", s(&info["jobReqId"]), src, true);
@@ -576,6 +685,74 @@ pub fn workday(json: &str, url: &str) -> Result<Fetched> {
         o.put("deadline", end.get(..10).unwrap_or(end), src, true);
     }
     o.text(text_of(info["jobDescription"].as_str().unwrap_or_default()));
+    Ok(o.found)
+}
+
+pub fn workable(json: &str, url: &str, account: &str, get: &dyn Fn(&str, Want) -> Result<String>) -> Result<Fetched> {
+    let v: Value = serde_json::from_str(json)?;
+    let src = "Workable job board";
+    let mut o = Out::new("job", url, src);
+    o.put("title", s(&v["title"]), src, true);
+    // The company's own name sits in the account record; the web address is the fallback.
+    let name = get(&format!("https://apply.workable.com/api/v1/accounts/{account}"), Want::Json)
+        .ok()
+        .and_then(|a| serde_json::from_str::<Value>(&a).ok())
+        .map(|a| (s(&a["name"]), s(&a["url"])))
+        .unwrap_or_default();
+    o.put("company", &name.0, src, true);
+    o.put("website", &name.1, src, true);
+    o.put("company", title_case(account), "Web address", false);
+    let loc = &v["location"];
+    o.put("location", [s(&loc["city"]), s(&loc["region"])].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "), src, true);
+    o.put("country", s(&loc["country"]), src, true);
+    o.put("arrangement", s(&v["workplace"]), src, true);
+    if v["remote"].as_bool() == Some(true) {
+        o.put("arrangement", "Remote", src, true);
+    }
+    o.put("employment", s(&v["type"]), src, true);
+    o.put("jobId", s(&v["code"]), src, true);
+    let mut text = String::new();
+    for (key, head) in [("description", ""), ("requirements", "Requirements"), ("benefits", "Benefits")] {
+        if let Some(h) = v[key].as_str().filter(|h| !h.trim().is_empty()) {
+            text.push_str(&format!("{head}\n{}\n\n", text_of(h)));
+        }
+    }
+    o.text(text.trim().to_owned());
+    Ok(o.found)
+}
+
+/// Personio publishes every open job of a company in one XML feed.
+pub fn personio(xml: &str, url: &str, id: &str) -> Result<Fetched> {
+    static POS: OnceLock<Regex> = OnceLock::new();
+    static TAG: OnceLock<Regex> = OnceLock::new();
+    let src = "Personio job feed";
+    let block = re(&POS, r"(?s)<position>(.*?)</position>")
+        .captures_iter(xml)
+        .map(|c| c[1].to_owned())
+        .find(|b| b.contains(&format!("<id>{id}</id>")))
+        .ok_or("This job is no longer in the company's Personio feed.")?;
+    let tag = |name: &str| -> String {
+        let r = re(&TAG, r"(?s)<([a-zA-Z]+)>(.*?)</([a-zA-Z]+)>");
+        r.captures_iter(&block)
+            .find(|c| &c[1] == name && &c[3] == name)
+            .map(|c| decode(c[2].trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>")))
+            .unwrap_or_default()
+    };
+    let mut o = Out::new("job", url, src);
+    o.put("title", tag("name").split_whitespace().collect::<Vec<_>>().join(" "), src, true);
+    o.put("company", tag("subcompany"), src, true);
+    o.put("location", tag("office"), src, true);
+    o.put("employment", tag("schedule"), src, true);
+    if tag("employmentType").contains("intern") {
+        o.put("employment", "Internship", src, true);
+    }
+    static DESC: OnceLock<Regex> = OnceLock::new();
+    let mut text = String::new();
+    for c in re(&DESC, r"(?s)<jobDescription>\s*<name>(.*?)</name>\s*<value>(.*?)</value>").captures_iter(&block) {
+        let body = c[2].trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>");
+        text.push_str(&format!("{}\n{}\n\n", decode(c[1].trim()), text_of(&decode(body))));
+    }
+    o.text(text.trim().to_owned());
     Ok(o.found)
 }
 
@@ -755,6 +932,10 @@ fn salary(v: &Value) -> (String, String) {
 pub fn page(html: &str, url: &str, kind: &str, today: chrono::NaiveDate) -> Result<Fetched> {
     let blocks = ld_blocks(html);
     let text = text_of(html);
+    let low_head = html.get(..html.len().min(20_000)).unwrap_or(html).to_lowercase();
+    if text.len() < 3000 && ["not a bot", "checking your browser", "just a moment...", "verify you are human", "captcha", "anubis"].iter().any(|w| low_head.contains(w)) {
+        return Err("This site shows a robot check, so ApplyTrack cannot read it. Open the page in your browser, copy the text and paste it below.".into());
+    }
     let mut o = Out::new(kind, url, "Page");
     let host = tauri::Url::parse(url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_owned())).unwrap_or_default();
     if kind == "job" {
@@ -800,7 +981,14 @@ pub fn page(html: &str, url: &str, kind: &str, today: chrono::NaiveDate) -> Resu
                 o.put("fee", format!("{} {}", price, s(&offer["priceCurrency"])).trim(), src, true);
             }
             if let Some(d) = p["applicationDeadline"].as_str() {
-                o.put("deadline", d.get(..10).unwrap_or(d), src, true);
+                if is_day(d.get(..10).unwrap_or(d)) {
+                    o.put("deadline", d.get(..10).unwrap_or(d), src, true);
+                } else {
+                    o.put("deadlineText", d, src, true);
+                    if let Some((day, sure)) = find_date(d, today) {
+                        o.put("deadline", day, "Read from the deadline text", sure);
+                    }
+                }
             }
             let (_, country) = location(&p["provider"]);
             o.put("country", country, src, true);
@@ -841,10 +1029,8 @@ pub fn page(html: &str, url: &str, kind: &str, today: chrono::NaiveDate) -> Resu
         if let Some(l) = after_label(&text, &["location", "job location"]) {
             o.put("location", l, "Page text", false);
         }
-        if let Some(line) = line_with(&text, &["apply by", "application deadline", "closing date", "deadline"]) {
-            if let Some((d, _)) = find_date(&line, today) {
-                o.put("deadline", d, "Page text", false);
-            }
+        if let Some((_, Some((d, _)))) = deadline_line(&text, &["apply by", "application deadline", "closing date", "deadline", "bewerbungsfrist", "bewerbungsschluss"], today) {
+            o.put("deadline", d, "Page text", false);
         }
         if lowered.contains("fully remote") || lowered.contains("100% remote") {
             o.put("arrangement", "Remote", "Page text", false);
@@ -855,22 +1041,30 @@ pub fn page(html: &str, url: &str, kind: &str, today: chrono::NaiveDate) -> Resu
             o.put("company", title_case(host.split('.').rev().nth(1).unwrap_or(&host)), "Web address", false);
         }
     } else {
-        if let Some(line) = line_with(&text, &["application deadline", "deadline", "apply by", "bewerbungsfrist"]) {
+        let words = ["application deadline", "deadline", "apply by", "application period", "bewerbungsfrist", "bewerbungsschluss", "bewerbungszeitraum"];
+        if let Some((line, day)) = deadline_line(&text, &words, today) {
             o.put("deadlineText", &line, "Page text", false);
-            if let Some((d, _)) = find_date(&line, today) {
+            if let Some((d, _)) = day {
                 o.put("deadline", d, "Page text", false);
             }
         }
-        if let Some(l) = after_label(&text, &["tuition", "tuition fees", "tuition fee", "studiengebühren"]).or_else(|| line_with(&text, &["tuition"])) {
+        if let Some(l) = after_label(&text, &["tuition", "tuition fees", "tuition fee", "studiengebühren"])
+            .filter(|l| has_amount(l))
+            .or_else(|| line_where(&text, &["tuition"], &has_amount))
+        {
             o.put("fee", l, "Page text", false);
         }
-        if let Some(l) = line_with(&text, &["application fee"]) {
+        if let Some(l) = line_where(&text, &["application fee"], &|l| l.chars().any(|c| c.is_ascii_digit()) || l.to_lowercase().contains("no application fee")) {
             o.put("appFee", l, "Page text", false);
         }
-        if let Some(l) = line_with(&text, &["semester contribution", "semester fee", "semesterbeitrag"]) {
+        if let Some(l) = line_where(&text, &["semester contribution", "semester fee", "semesterbeitrag"], &has_amount) {
             o.put("semesterFee", l, "Page text", false);
         }
-        if let Some(l) = line_with(&text, &["ielts", "toefl", "english language requirement", "language requirement"]) {
+        let level = |l: &str| {
+            let low = l.to_lowercase();
+            l.chars().count() < 400 && (low.contains("ielts") || low.contains("toefl") || [" b2", " c1", " c2", "cefr"].iter().any(|w| low.contains(w)))
+        };
+        if let Some(l) = line_where(&text, &["ielts", "toefl", "english language requirement", "language requirement", "cefr"], &level) {
             o.put("language", l, "Page text", false);
         }
         if let Some(l) = line_with(&text, &["gre "]) {
@@ -879,7 +1073,11 @@ pub fn page(html: &str, url: &str, kind: &str, today: chrono::NaiveDate) -> Resu
         if lowered.contains("uni-assist") {
             o.put("uniAssist", "Yes", "Page text", false);
         }
-        if let Some(l) = line_with(&text, &["winter semester", "summer semester", "fall 20", "autumn 20", "start date"]) {
+        let starts = |l: &str| {
+            let low = l.to_lowercase();
+            l.chars().count() < 200 && !l.ends_with(':') && (low.contains("semester") || ["admission", "entry", "start", "intake", "term", "begin", "apply"].iter().any(|w| low.contains(w)))
+        };
+        if let Some(l) = line_where(&text, &["winter semester", "summer semester", "fall 20", "autumn 20", "start date"], &starts) {
             o.put("intake", l, "Page text", false);
         }
         if host.ends_with(".de") {
@@ -908,6 +1106,12 @@ pub enum Plan {
     Ashby(String, String, String),
     SmartRecruiters(String),
     Workday(String),
+    /// A Greenhouse board token guessed from the company's own site.
+    GreenhouseGuess(String),
+    Workable(String, String),
+    /// A Workable short link: the account name is read from the page first.
+    WorkableShort(String),
+    Personio(String, String),
     Daad,
     Page,
 }
@@ -973,10 +1177,25 @@ pub fn plan(url: &tauri::Url) -> Plan {
             }
         }
         h if (h == "www2.daad.de" || h == "www.daad.de") && url.path().contains("/detail/") => Plan::Daad,
-        _ => {
-            let _ = gh_id;
-            Plan::Page
-        }
+        "apply.workable.com" => match parts.as_slice() {
+            ["j", code, ..] => Plan::WorkableShort(code.to_string()),
+            [account, "j", code, ..] => Plan::Workable(account.to_string(), code.to_string()),
+            _ => Plan::Page,
+        },
+        h if h.ends_with(".jobs.personio.de") || h.ends_with(".jobs.personio.com") => match parts.as_slice() {
+            [.., "job", id] if id.chars().all(|c| c.is_ascii_digit()) => Plan::Personio(format!("https://{h}/xml?language=en"), id.to_string()),
+            _ => Plan::Page,
+        },
+        h => match gh_id.filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())) {
+            // Companies that show Greenhouse jobs on their own site often use
+            // their name as the board token: try it, else read the page.
+            Some(id) => {
+                let labels: Vec<&str> = h.split('.').collect();
+                let name = labels.get(labels.len().saturating_sub(2)).copied().unwrap_or_default();
+                Plan::GreenhouseGuess(format!("https://boards-api.greenhouse.io/v1/boards/{name}/jobs/{id}?pay_transparency=true"))
+            }
+            None => Plan::Page,
+        },
     }
 }
 
@@ -997,6 +1216,28 @@ pub fn read_with(raw: &str, kind: &str, today: chrono::NaiveDate, get: &dyn Fn(&
         Plan::Ashby(api, board, id) => ashby(&get(&api, Want::BigJson)?, link, &board, &id)?,
         Plan::SmartRecruiters(api) => smartrecruiters(&get(&api, Want::Json)?, link)?,
         Plan::Workday(api) => workday(&get(&api, Want::Json)?, link)?,
+        Plan::GreenhouseGuess(api) => match get(&api, Want::Json).and_then(|j| greenhouse(&j, link)) {
+            Ok(f) if f.fields.contains_key("title") => f,
+            _ => page(&get(link, Want::Page)?, link, kind, today)?,
+        },
+        Plan::Workable(account, code) => workable(&get(&format!("https://apply.workable.com/api/v2/accounts/{account}/jobs/{code}"), Want::Json)?, link, &account, get)?,
+        Plan::WorkableShort(code) => {
+            let html = get(link, Want::Page)?;
+            match meta(&html, "subdomain").filter(|a| a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+                Some(account) => workable(&get(&format!("https://apply.workable.com/api/v2/accounts/{account}/jobs/{code}"), Want::Json)?, link, &account, get)?,
+                None => page(&html, link, kind, today)?,
+            }
+        }
+        Plan::Personio(feed, id) => {
+            let mut f = personio(&get(&feed, Want::BigJson)?, link, &id)?;
+            // Some companies leave the feed's description empty: keep the page's text instead.
+            if f.text.trim().is_empty() {
+                if let Ok(html) = get(link, Want::Page) {
+                    f.text = clip(&text_of(&html), 200_000);
+                }
+            }
+            f
+        }
         Plan::Daad => daad(&get(link, Want::Page)?, link, today)?,
         Plan::Page => page(&get(link, Want::Page)?, link, kind, today)?,
     };
@@ -1028,7 +1269,23 @@ pub async fn fetch_link(url: String, kind: String) -> std::result::Result<Fetche
 /// Synthetic pages shaped like the real ones, for tests and the UI bridge.
 #[cfg(test)]
 pub fn fixture(url: &str) -> Result<String> {
-    let name = if url.contains("boards-api.greenhouse.io") {
+    let name = if url.contains("boards-api.greenhouse.io/v1/boards/example-own-site/") {
+        return Err("The page was not found. The posting may have closed.".into());
+    } else if url.contains("careers.example-own-site.com") {
+        "jsonld-job.html"
+    } else if url.contains("apply.workable.com/api/v2/") {
+        "workable-job.json"
+    } else if url.contains("apply.workable.com/api/v1/accounts/") {
+        "workable-account.json"
+    } else if url.contains("apply.workable.com/j/") {
+        "workable-short.html"
+    } else if url.contains(".jobs.personio.de/xml") {
+        "personio.xml"
+    } else if url.contains("www.example-tu.de") {
+        "period-program.html"
+    } else if url.contains("www.example-botwall.de") {
+        "robot-check.html"
+    } else if url.contains("boards-api.greenhouse.io") {
         "greenhouse.json"
     } else if url.contains("api.lever.co") {
         "lever.json"
@@ -1110,8 +1367,10 @@ mod tests {
     #[test]
     fn plans_point_at_the_right_api() {
         let p = |u: &str| match plan(&tauri::Url::parse(u).unwrap()) {
-            Plan::Greenhouse(a) | Plan::Workday(a) | Plan::SmartRecruiters(a) => a,
-            Plan::Lever(a, _) | Plan::Ashby(a, _, _) => a,
+            Plan::Greenhouse(a) | Plan::Workday(a) | Plan::SmartRecruiters(a) | Plan::GreenhouseGuess(a) => a,
+            Plan::Lever(a, _) | Plan::Ashby(a, _, _) | Plan::Personio(a, _) => a,
+            Plan::Workable(a, c) => format!("workable {a} {c}"),
+            Plan::WorkableShort(c) => format!("workable ? {c}"),
             Plan::Daad => "daad".into(),
             Plan::Page => "page".into(),
         };
@@ -1119,6 +1378,14 @@ mod tests {
         assert_eq!(p("https://acme.wd1.myworkdayjobs.com/External/job/US-NY/Analyst_R1"), "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/External/job/US-NY/Analyst_R1");
         assert_eq!(p("https://www2.daad.de/deutschland/studienangebote/international-programmes/en/detail/4721/"), "daad");
         assert_eq!(p("https://boards.greenhouse.io/acme"), "page");
+        assert_eq!(p("https://careers.acme.com/positions/77?gh_jid=77"), "https://boards-api.greenhouse.io/v1/boards/acme/jobs/77?pay_transparency=true");
+        assert_eq!(p("https://apply.workable.com/acme/j/AB12CD34EF/"), "workable acme AB12CD34EF");
+        assert_eq!(p("https://apply.workable.com/j/AB12CD34EF"), "workable ? AB12CD34EF");
+        assert_eq!(p("https://acme.jobs.personio.de/job/123456?display=en"), "https://acme.jobs.personio.de/xml?language=en");
+        assert_eq!(normal("arrangement", "OnSite"), "On-site");
+        assert_eq!(normal("arrangement", "Office Tech-Flexible"), "Hybrid");
+        assert_eq!(normal("employment", "FullTime"), "Full-time");
+        assert_eq!(normal("employment", "Werkstudent"), "Part-time");
     }
 
     #[test]
@@ -1189,6 +1456,50 @@ mod tests {
     }
 
     #[test]
+    fn workable_personio_and_own_sites() -> Result<()> {
+        for link in ["https://apply.workable.com/j/AB12CD34EF", "https://apply.workable.com/example-robotics/j/AB12CD34EF/"] {
+            let w = read(link, "job")?;
+            assert_eq!(w.via, "Workable job board", "{link}");
+            assert_eq!(v(&w, "title"), "Machine Learning Engineer - EMEA Remote");
+            assert_eq!(v(&w, "company"), "Example Robotics");
+            assert_eq!(v(&w, "website"), "https://robotics.example.com/");
+            assert_eq!(v(&w, "location"), "Lyon, Auvergne-Rhône-Alpes");
+            assert_eq!(v(&w, "country"), "France");
+            assert_eq!(v(&w, "arrangement"), "Remote");
+            assert_eq!(v(&w, "employment"), "Full-time");
+            assert_eq!(v(&w, "jobId"), "ML-07");
+            assert!(w.text.contains("Python and PyTorch"));
+        }
+        let p = read("https://example-data.jobs.personio.de/job/222222?language=en", "job")?;
+        assert_eq!(p.via, "Personio job feed");
+        assert_eq!(v(&p, "title"), "Working Student Data Engineering (m/w/d)");
+        assert_eq!(v(&p, "company"), "Example Data GmbH");
+        assert_eq!(v(&p, "location"), "Berlin");
+        assert_eq!(v(&p, "employment"), "Part-time");
+        assert!(p.text.contains("Keep & test Airflow jobs"), "{}", p.text);
+        assert!(read("https://example-data.jobs.personio.de/job/999", "job").unwrap_err().to_string().contains("no longer"));
+        // A Greenhouse id on the company's own site whose board name is not the
+        // site's name: the page itself is read instead.
+        let own = read("https://careers.example-own-site.com/jobs/42?gh_jid=42", "job")?;
+        assert_eq!(own.via, "Structured data (JobPosting)");
+        Ok(())
+    }
+
+    #[test]
+    fn program_periods_amounts_and_robot_checks() -> Result<()> {
+        let p = read("https://www.example-tu.de/en/data-engineering", "program")?;
+        assert_eq!(v(&p, "deadlineText"), "Winter semester: 01.02. – 31.05.Summer semester: 01.10. – 30.11.");
+        assert_eq!(v(&p, "deadline"), "2027-05-31");
+        assert!(!p.fields["deadline"].sure);
+        assert!(v(&p, "fee").contains("3,000 euros"), "{}", v(&p, "fee"));
+        assert_eq!(v(&p, "language"), "English: IELTS 6.5 or TOEFL iBT 88.");
+        assert_eq!(v(&p, "university"), "Example Technical University");
+        let e = read("https://www.example-botwall.de/master", "program").unwrap_err().to_string();
+        assert!(e.contains("robot check"), "{e}");
+        Ok(())
+    }
+
+    #[test]
     fn loose_dates_are_found() {
         let t = today();
         assert_eq!(find_date("Deadline: 15 January 2027", t), Some(("2027-01-15".into(), true)));
@@ -1197,5 +1508,46 @@ mod tests {
         assert_eq!(find_date("30 April for the following winter semester", t), Some(("2027-04-30".into(), false)));
         assert_eq!(find_date("Please check our website.", t), None);
         assert_eq!(find_date("May the best win", t), None);
+        assert_eq!(find_date("Winter semester: 01.02. – 31.05.", t), Some(("2027-05-31".into(), false)));
+        assert_eq!(find_date("Application period: 1 November 2026 - 15 January 2027", t), Some(("2027-01-15".into(), true)));
+        assert_eq!(find_date("Version 2.1.3 released", t), None);
+        assert_eq!(date_near("The portal opens on September 15, 2026. The deadline is December 1, 2026.", &["deadline"], t), Some(("2026-12-01".into(), true)));
+        let page = "Application deadlines\nWinter semester\n15 July for international applicants";
+        assert_eq!(deadline_line(page, &["deadline"], t).and_then(|x| x.1), Some(("2027-07-15".into(), false)));
+    }
+
+    /// Reads real public pages: `LIVE_URLS=file LIVE_OUT=dir cargo test live_pages -- --ignored --nocapture`.
+    /// Each line of the file is "job URL" or "program URL". Every download is saved
+    /// to LIVE_OUT so trimmed copies can become fixtures. Only plain GETs are made.
+    #[test]
+    #[ignore = "Downloads real pages; run by hand"]
+    fn live_pages() {
+        let list = std::fs::read_to_string(std::env::var("LIVE_URLS").unwrap()).unwrap();
+        let out = std::path::PathBuf::from(std::env::var("LIVE_OUT").unwrap());
+        std::fs::create_dir_all(&out).unwrap();
+        let n = std::cell::Cell::new(0);
+        for line in list.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+            let (kind, url) = line.split_once(' ').unwrap();
+            let saving = |u: &str, w: Want| {
+                let via = match std::env::var("LIVE_ARCHIVE") {
+                    Ok(_) if u.contains("daad.de/") => format!("https://web.archive.org/web/2026id_/{u}"),
+                    _ => u.to_owned(),
+                };
+                let body = get(&via, w)?;
+                n.set(n.get() + 1);
+                std::fs::write(out.join(format!("{:02}.raw", n.get())), format!("{u}\n{body}")).unwrap();
+                Ok(body)
+            };
+            let today = chrono::Local::now().date_naive();
+            match read_with(url.trim(), kind, today, &saving) {
+                Ok(f) => {
+                    println!("=== {url}\nvia {} · text {} chars", f.via, f.text.len());
+                    for (k, v) in &f.fields {
+                        println!("  {k}{}: {}", if v.sure { "" } else { " (check)" }, v.value.chars().take(140).collect::<String>().replace('\n', " / "));
+                    }
+                }
+                Err(e) => println!("=== {url}\nERROR {e}"),
+            }
+        }
     }
 }

@@ -9,3 +9,7 @@ number here is made up. Each file copies only the shape of the real answer
 - workday.json: {tenant}.wdN.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{path}
 - daad.html: www2.daad.de/deutschland/studienangebote/international-programmes/en/detail/{id}/ (dt/dd pairs)
 - jsonld-job.html, og-only.html, us-program.html, german-program.html, login.html: generic pages
+- workable-job.json, workable-account.json: apply.workable.com/api/v2/accounts/{account}/jobs/{code} and api/v1/accounts/{account}; workable-short.html is the /j/{code} page (account in meta "subdomain")
+- personio.xml: {company}.jobs.personio.de/xml (one feed with every open job)
+- period-program.html: a German programme page whose deadline is a period written "01.02. – 31.05." and whose fee heading comes before the amount
+- robot-check.html: a "not a bot" challenge page, which is refused with a clear message

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+  <position>
+    <id>111111</id>
+    <subcompany>Example Data GmbH</subcompany>
+    <office>Hamburg</office>
+    <department>Finance</department>
+    <name>Accountant (m/w/d)</name>
+    <jobDescriptions></jobDescriptions>
+    <employmentType>permanent</employmentType>
+    <schedule>full-time</schedule>
+  </position>
+  <position>
+    <id>222222</id>
+    <subcompany>Example Data GmbH</subcompany>
+    <office>Berlin</office>
+    <department>Data</department>
+    <name>Working Student  Data Engineering (m/w/d)</name>
+    <jobDescriptions>
+      <jobDescription>
+        <name>Your tasks</name>
+        <value><![CDATA[<ul><li>Build dbt models</li><li>Keep &amp; test Airflow jobs</li></ul>]]></value>
+      </jobDescription>
+      <jobDescription>
+        <name>Your profile</name>
+        <value><![CDATA[<p>Enrolled in computer science or similar.</p>]]></value>
+      </jobDescription>
+    </jobDescriptions>
+    <employmentType>working_student</employmentType>
+    <schedule>part-time</schedule>
+    <createdAt>2026-12-01T09:00:00+00:00</createdAt>
+  </position>
+</workzag-jobs>
