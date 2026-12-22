@@ -325,7 +325,7 @@ export default function Analytics({ facts, mail = true }: { facts: Fact[]; mail?
               rows={r.countries.map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value)}
               color={trackColor.academic}
               empty="Submitted programs and scholarships appear here by country."
-              onPick={(c) => app.go("Applications", { country: c === "Not set" ? "" : c, sub: "PhD" })}
+              onPick={(c) => app.go("Applications", { country: c, sub: "PhD" })}
             />
           </section>
         )}

@@ -120,7 +120,8 @@ pub fn replace(tx: &Connection, id: &str, filename: String, encoded: String) -> 
     }
     // A file uploaded again (an older version) becomes current once more.
     tx.execute(
-        "INSERT INTO cv_versions VALUES(?,?,strftime('%Y-%m-%d %H:%M:%f','now')) ON CONFLICT(cv,digest) DO UPDATE SET added=excluded.added",
+        // Later than every other version, even one saved in the same millisecond.
+        "INSERT INTO cv_versions VALUES(?1,?2,(SELECT max(strftime('%Y-%m-%d %H:%M:%f','now'),coalesce(strftime('%Y-%m-%d %H:%M:%f',max(added),'+0.002 seconds'),'')) FROM cv_versions WHERE cv=?1)) ON CONFLICT(cv,digest) DO UPDATE SET added=excluded.added",
         params![id, digest],
     )?;
     Ok(digest)
@@ -130,7 +131,7 @@ pub fn replace(tx: &Connection, id: &str, filename: String, encoded: String) -> 
 pub fn restore(tx: &Connection, id: &str, digest: &str) -> Result<()> {
     require(tx)?;
     if tx.execute(
-        "UPDATE cv_versions SET added=strftime('%Y-%m-%d %H:%M:%f','now') WHERE cv=? AND digest=?",
+        "UPDATE cv_versions SET added=(SELECT max(strftime('%Y-%m-%d %H:%M:%f','now'),coalesce(strftime('%Y-%m-%d %H:%M:%f',max(added),'+0.002 seconds'),'')) FROM cv_versions WHERE cv=?1) WHERE cv=?1 AND digest=?2",
         params![id, digest],
     )? != 1
     {

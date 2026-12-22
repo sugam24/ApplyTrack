@@ -37,7 +37,7 @@ export const methodNames: Record<string, string> = {
   lever: "Lever job list",
   ashby: "Ashby job list",
   workable: "Workable job list",
-  smartrecruiters: "SmartRecruiters job list (newest 100)",
+  smartrecruiters: "SmartRecruiters job list",
   personio: "Personio job list",
   recruitee: "Recruitee job list",
   page: "Page changes",

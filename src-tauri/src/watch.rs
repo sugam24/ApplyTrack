@@ -188,6 +188,7 @@ pub fn board_of(url: &tauri::Url) -> Option<(String, String)> {
             ("greenhouse", format!("{eu}{token}"))
         }
         "boards-api.greenhouse.io" => ("greenhouse", parts.get(2).cloned().unwrap_or_default()),
+        "boards-api.eu.greenhouse.io" => ("greenhouse", format!("eu:{}", parts.get(2).cloned().unwrap_or_default())),
         "jobs.lever.co" => ("lever", first),
         "jobs.eu.lever.co" => ("lever", format!("eu:{first}")),
         "jobs.ashbyhq.com" => ("ashby", first),
@@ -203,28 +204,33 @@ pub fn board_of(url: &tauri::Url) -> Option<(String, String)> {
 
 /// Job lists a company page embeds or links to, best first.
 fn embedded(html: &str) -> Vec<(String, String)> {
-    static GH: OnceLock<Regex> = OnceLock::new();
-    static OTHERS: OnceLock<Regex> = OnceLock::new();
-    let mut out = Vec::new();
-    for c in re(&GH, r"(?i)(?:boards(?:\.eu)?\.greenhouse\.io/embed/job_board(?:/js)?\?for=|(?:job-boards|boards)(?:\.eu)?\.greenhouse\.io/|boards-api\.greenhouse\.io/v1/boards/)([A-Za-z0-9_-]+)").captures_iter(html) {
-        let t = c[1].to_owned();
-        if t != "embed" && !out.contains(&("greenhouse".to_owned(), t.clone())) {
-            out.push(("greenhouse".into(), t));
+    static LINKS: OnceLock<Regex> = OnceLock::new();
+    static API: OnceLock<Regex> = OnceLock::new();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut add = |found: (String, String)| {
+        let bare = found.1.trim_start_matches("eu:").to_lowercase();
+        if !["j", "api", "embed", "www", ""].contains(&bare.as_str()) && !out.contains(&found) {
+            out.push(found);
+        }
+    };
+    // Each address is read the way a pasted link is, so EU boards stay EU boards.
+    for c in re(
+        &LINKS,
+        r#"(?i)(?:https?:)?//((?:(?:job-)?boards(?:\.eu)?\.greenhouse\.io|jobs(?:\.eu)?\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|(?:jobs|careers)\.smartrecruiters\.com|[a-z0-9-]+\.jobs\.personio\.(?:de|com)|[a-z0-9-]+\.recruitee\.com)[^\s"'<>\\)]*)"#,
+    )
+    .captures_iter(html)
+    {
+        let Ok(mut url) = tauri::Url::parse(&format!("https://{}", c[1].replace("&amp;", "&"))) else { continue };
+        // "embed/job_board/js?for=acme" names the board in the query.
+        if url.path().starts_with("/embed/") {
+            url.set_path("/embed");
+        }
+        if let Some(found) = board_of(&url) {
+            add(found);
         }
     }
-    let r = re(
-        &OTHERS,
-        r"(?i)(jobs\.lever\.co/([A-Za-z0-9_.-]+)|jobs\.ashbyhq\.com/([A-Za-z0-9_.-]+)|apply\.workable\.com/([A-Za-z0-9_-]+)|jobs\.smartrecruiters\.com/([A-Za-z0-9_-]+)|([a-z0-9-]+\.jobs\.personio\.(?:de|com))|([a-z0-9-]+)\.recruitee\.com)",
-    );
-    for c in r.captures_iter(html) {
-        let pick = [(2, "lever"), (3, "ashby"), (4, "workable"), (5, "smartrecruiters"), (6, "personio"), (7, "recruitee")]
-            .into_iter()
-            .find_map(|(i, m)| c.get(i).map(|g| (m.to_owned(), g.as_str().to_lowercase())));
-        if let Some((m, t)) = pick {
-            if !["j", "api", "embed", "www"].contains(&t.as_str()) && token_ok(&t) && !out.contains(&(m.clone(), t.clone())) {
-                out.push((m, t));
-            }
-        }
+    for c in re(&API, r"(?i)boards-api(\.eu)?\.greenhouse\.io/v1/boards/([A-Za-z0-9_-]+)").captures_iter(html) {
+        add(("greenhouse".into(), format!("{}{}", if c.get(1).is_some() { "eu:" } else { "" }, &c[2])));
     }
     out
 }
@@ -288,7 +294,23 @@ pub fn roles(method: &str, board: &str, get: &dyn Fn(&str, Want) -> Result<Strin
         }
         return Ok((out, name));
     }
-    let v: Value = serde_json::from_str(&body).map_err(|_| "The job list could not be read. The company may have moved its jobs elsewhere.")?;
+    const UNREADABLE: &str = "The job list could not be read. The company may have moved its jobs elsewhere.";
+    let mut v: Value = serde_json::from_str(&body).map_err(|_| UNREADABLE)?;
+    if method == "smartrecruiters" {
+        // This list comes in pages of 100. A page that fails fails the check, so
+        // roles are never taken for closed because half the list was missing.
+        let total = v["totalFound"].as_u64().unwrap_or(0).min(1000);
+        while let Some(have) = v["content"].as_array().map(|c| c.len() as u64).filter(|n| *n > 0 && *n < total) {
+            let next: Value = serde_json::from_str(&get(&format!("{api}&offset={have}"), Want::Json)?).map_err(|_| UNREADABLE)?;
+            let more = next["content"].as_array().cloned().unwrap_or_default();
+            if more.is_empty() {
+                break;
+            }
+            if let Some(list) = v["content"].as_array_mut() {
+                list.extend(more);
+            }
+        }
+    }
     match method {
         "greenhouse" => {
             for j in v["jobs"].as_array().into_iter().flatten() {
@@ -715,6 +737,35 @@ mod tests {
         assert_eq!(b("https://www.acme.com/careers"), None);
         let html = r#"<script src="https://boards.greenhouse.io/embed/job_board/js?for=acmeco"></script><a href="https://jobs.lever.co/other">x</a>"#;
         assert_eq!(embedded(html), vec![("greenhouse".into(), "acmeco".into()), ("lever".into(), "other".into())]);
+    }
+
+    #[test]
+    fn embedded_lists_keep_their_region_and_spelling() {
+        let html = r#"<script src="https://boards.eu.greenhouse.io/embed/job_board/js?for=acme&amp;b=1"></script>
+            <a href='https://jobs.eu.lever.co/acme/1'>x</a><a href="https://careers.smartrecruiters.com/AcmeGmbH">y</a>
+            <a href="https://jobs.lever.co/">empty</a><i data-u="https://boards-api.greenhouse.io/v1/boards/other/jobs"></i>"#;
+        let want: Vec<(String, String)> =
+            [("greenhouse", "eu:acme"), ("lever", "eu:acme"), ("smartrecruiters", "AcmeGmbH"), ("greenhouse", "other")].map(|(a, b)| (a.into(), b.into())).into();
+        assert_eq!(embedded(html), want);
+    }
+
+    #[test]
+    fn long_lists_are_read_to_the_end() {
+        let page = |from: usize, n: usize| {
+            let content: Vec<_> = (from..from + n).map(|i| serde_json::json!({"id": i.to_string(), "name": format!("Role {i}"), "location": {}})).collect();
+            serde_json::json!({"totalFound": 230, "content": content}).to_string()
+        };
+        let get = |u: &str, _: Want| -> Result<String> {
+            Ok(match u.split("&offset=").nth(1) {
+                None => page(0, 100),
+                Some("100") => page(100, 100),
+                Some("200") => page(200, 30),
+                Some(o) => panic!("asked for {o}"),
+            })
+        };
+        assert_eq!(roles("smartrecruiters", "Acme", &get).unwrap().0.len(), 230);
+        let half = |u: &str, _: Want| -> Result<String> { if u.contains("offset") { Err("offline".into()) } else { Ok(page(0, 100)) } };
+        assert!(roles("smartrecruiters", "Acme", &half).is_err());
     }
 
     #[test]

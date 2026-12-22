@@ -419,22 +419,40 @@ main {
   border-radius: 9px;
   display: inline-block;
 }
-.toast {
+.toasts {
   position: fixed;
   bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  width: max-content;
+  max-width: min(720px, 92vw);
+}
+/* Inside a window, messages sit at its top edge, clear of the save buttons. */
+dialog > .toasts {
+  top: 14px;
+  bottom: auto;
+}
+.toast {
   display: flex;
   gap: 14px;
   align-items: center;
-  max-width: min(720px, 92vw);
+  margin: 0;
   padding: 11px 16px;
   border-radius: 11px;
   background: light-dark(#1f2233, #eceef6);
   color: light-dark(#fff, #14151d);
   box-shadow: var(--shadow-pop);
   font-size: 14px;
+}
+.toast.bad {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  font-weight: 550;
 }
 .toast .link {
   color: inherit;
@@ -1206,6 +1224,9 @@ dialog::backdrop {
 }
 .fhint {
   color: var(--faint);
+}
+.fhint.bad {
+  color: var(--danger);
 }
 .formfoot {
   display: flex;
@@ -2807,26 +2828,10 @@ table.records {
 }
 
 /* ---------- document viewer ---------- */
-.overlay {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: rgb(12 13 22 / 0.5);
-  z-index: 80;
-  padding: 24px;
-}
-.overlay .panel {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  width: 100%;
-  max-width: 1000px;
+dialog.viewer {
+  width: min(1000px, calc(100vw - 48px));
   height: 92vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: var(--shadow-pop);
+  max-height: 92vh;
 }
 .viewer header {
   display: flex;
@@ -3850,17 +3855,6 @@ small.approx {
     flex-direction: column;
   }
 }
-.dialognotice {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
 /* ---------- Company watch ---------- */
 .watchlist {
   list-style: none;
@@ -4263,4 +4257,87 @@ small.block {
 }
 .weeknote {
   margin-top: 14px;
+}
+
+/* A record opened from another page, marked for a moment. */
+.spot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- local time ---------- */
+small.localclock {
+  display: flex !important;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.localclock i,
+.localtime .mood::before {
+  content: "";
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--g-closed);
+}
+.localclock.good i,
+.localtime.good .mood::before {
+  background: var(--g-success);
+}
+.localclock.fair i,
+.localtime.fair .mood::before {
+  background: var(--g-noreply);
+}
+.localtime {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 11px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--wash);
+  font-size: 14px;
+}
+.localtime > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+.localtime > div {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.localtime p {
+  margin: 0;
+}
+.localtime .mood {
+  font-weight: 550;
+}
+.localtime .mood::before {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.localtime.ask {
+  color: var(--muted);
+}
+.localtime button {
+  flex: none;
+}
+.panelhead + .localtime {
+  margin-top: 16px;
+}
+
+.modalbody > .field.group + .grid,
+form > .field.group + .grid {
+  margin-top: 16px;
+}
+
+label.button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

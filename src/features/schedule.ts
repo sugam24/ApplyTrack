@@ -436,17 +436,23 @@ function escape(text: string) {
     .replace(/,/g, "\\,")
     .replace(/\r?\n/g, "\\n");
 }
+const octets = new TextEncoder();
 function fold(line: string) {
+  // At most 75 octets a line, the leading space of a folded one included, never inside a character.
   const parts: string[] = [];
-  let rest = line;
-  // Fold at 73 characters, never inside a surrogate pair.
-  while (rest.length > 73) {
-    let cut = 73;
-    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
-    parts.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
+  let part = "";
+  let size = 0;
+  for (const ch of line) {
+    const n = octets.encode(ch).length;
+    if (size + n > (parts.length ? 74 : 75)) {
+      parts.push(part);
+      part = "";
+      size = 0;
+    }
+    part += ch;
+    size += n;
   }
-  parts.push(rest);
+  parts.push(part);
   return parts.join("\r\n ");
 }
 const stamp = (iso: string) =>

@@ -2,7 +2,7 @@
 
 ApplyTrack is a desktop app for Linux that keeps track of job applications and academic applications (PhD and Master's programs, scholarships, professors and universities) in one place. It works offline, apart from reading a link you paste and daily exchange rates. Everything is stored in one folder on your computer, `~/Documents/ApplyTrack`, which you can open, copy and back up.
 
-Current version: **1.7.0**
+Current version: **1.10.0**
 
 ![The ApplyTrack dashboard: today's tasks, deadlines and how jobs and academic applications are going](docs/images/dashboard.png)
 
@@ -40,7 +40,7 @@ ApplyTrack runs on Ubuntu (amd64). It is installed from a `.deb` package that yo
 3. Install the package:
 
    ```bash
-   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.7.0_amd64.deb
+   sudo apt install ./src-tauri/target/release/bundle/deb/ApplyTrack_1.10.0_amd64.deb
    ```
 
 4. Open **ApplyTrack** from the applications menu.
@@ -136,6 +136,7 @@ The sidebar has these pages:
 
 - **Dashboard**: today's tasks, this week at a glance, upcoming deadlines and records waiting for a reply.
 - **Weekly summary**: what you sent in the last 7 days, replies and status changes, what is due in the next 7 days and who to follow up with (follow-up dates, and applications with no reply for 14 days or more). Each line opens its record. Save it as a text file or PDF, add the follow-ups to the calendar, and turn on a weekly desktop reminder (Sunday 18:00 by default).
+- **Local time**: professors, universities, programs and jobs show the time where they are, and whether it is a good time to email. Add the city (with its state, like "Austin, TX") to the university. Outside office hours, **Remind me then** puts the next good time in your calendar.
 - **Applications**: switch between **Academics** (Programs, Scholarships, Professors, Papers, Letters) and **Professional** (Jobs, CV drops).
   - Each program, scholarship, university and professor has **Letters**: statement of purpose, motivation letter, personal statement, research proposal, cover letter or your own kind, as text, a file or both. Every version is kept, with a word count against an optional limit. **Mark as submitted** remembers which version went with the application; **Start from another letter** copies another university's letter as a draft.
   - Each record gets a permanent tag: J for jobs, A for academic records, D for CV drops.
@@ -208,15 +209,16 @@ Run these from the project folder. Use synthetic data only.
 | Interface tests | `npm test` |
 | Interface build | `npm run build` |
 | Storage, migration and mail tests | `source .native/env && cd src-tauri && cargo test --locked --offline --release --features tauri/custom-protocol` |
-| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.7.0_amd64.deb` |
+| Package contents and a smoke launch | `scripts/check-package.sh src-tauri/target/release/bundle/deb/ApplyTrack_1.10.0_amd64.deb` |
 | Every form and flow in WebKitGTK, at three window sizes | `scripts/check-webkit-e2e.sh` |
+| Weekly notification, due reminder and PDF in the real program, on a hidden desktop | `scripts/check-native.sh src-tauri/target/release/applytrack` |
 | Upgrade from an older package | `scripts/check-upgrade.sh OLD.deb NEW.deb src-tauri/target/release/deps/applytrack-HASH` |
 
 Notes:
 
 - `check-package.sh` needs desktop-file-utils and a graphical session. It unpacks the package into a temporary folder, checks the desktop entry, icon and libraries, and launches it with isolated settings.
 - `check-webkit-e2e.sh` drives the real interface in WebKitGTK (the engine the app uses) against the real Rust storage, in a throwaway `/tmp` folder. It needs python3-gi with WebKit2 4.1.
-- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `previous` when the old package uses the storage format just before this one (1.6.0 to 1.7.0), or `same-schema` when both use the same format. It opens and closes three windows in a temporary home; leave them alone while it runs.
+- For `check-upgrade.sh`, build the Rust tests first and use the test binary path that Cargo prints. Add `previous` when the old package uses the storage format just before this one (1.8.0 to 1.9.0), or `same-schema` when both use the same format. It opens and closes three windows in a temporary home; leave them alone while it runs.
 - `scripts/launch-test-profile.sh` opens a separate, persistent test profile. Use it only with synthetic records.
 
 ## More documentation

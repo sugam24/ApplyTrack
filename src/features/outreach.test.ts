@@ -87,3 +87,12 @@ describe("fees in the home currency", () => {
     expect(approx("100 CHF", "NPR", rates)).toBe("");
   });
 });
+
+it("splits names with titles, suffixes, particles and commas", () => {
+  const n = (s: string) => { const p = nameParts(s); return [p.first, p.last]; };
+  expect(n("Prof. Dr. Jane Q. Doe")).toEqual(["Jane", "Doe"]);
+  expect(n("Doe, Jane")).toEqual(["Jane", "Doe"]);
+  expect(n("John Smith Jr.")).toEqual(["John", "Smith"]);
+  expect(n("Jane Doe, PhD")).toEqual(["Jane", "Doe"]);
+  expect(n("Ludwig van der Berg")).toEqual(["Ludwig", "van der Berg"]);
+});

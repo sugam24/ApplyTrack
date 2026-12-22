@@ -63,6 +63,10 @@
     check('nameless cv refused', dlg() && /name/i.test(txt($('[role=alert]', dlg()))));
     setv(inp('Name'), 'Data engineering');
     putFile($('input[type=file]', dlg()), 'Asha Sample - Data engineering CV.pdf', '%PDF-1.4 synthetic data engineering v1');
+    await sleep(150);
+    { const b = $('label.button', dlg()), r = b && b.getBoundingClientRect(); check('file button is visible', r && r.width > 80 && r.height > 25); }
+    check('chosen file named', /Data engineering CV\.pdf/.test(txt(fld('File'))), txt(fld('File')));
+    window.__e2e.shots.push('add-cv'); await sleep(1100);
     check('cv form asks before closing', await asksOnClose());
     await save('Add CV'); await escapeAll();
     const c = card('Data engineering');
@@ -91,10 +95,10 @@
   });
 
   await step('viewer closes when you leave the page', async () => {
-    click(btn('View', card('Data engineering'))); await until(() => $('.overlay.viewer'), 3000);
-    check('cv opens in the viewer', $('.overlay.viewer') && /Data engineering CV/.test($('.overlay.viewer').getAttribute('aria-label')));
+    click(btn('View', card('Data engineering'))); await until(() => $('dialog.viewer'), 3000);
+    check('cv opens in the viewer', $('dialog.viewer') && /Data engineering CV/.test($('dialog.viewer').getAttribute('aria-label')));
     go('Templates'); await sleep(300);
-    check('viewer closed on another page', !$('.overlay.viewer'));
+    check('viewer closed on another page', !$('dialog.viewer'));
     go('Documents'); await sleep(300);
   });
 

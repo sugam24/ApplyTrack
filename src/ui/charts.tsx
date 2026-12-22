@@ -55,7 +55,7 @@ export function Columns({
     return () => ro.disconnect();
   }, []);
   const max = niceMax(Math.max(0, ...rows.map((r) => r.values.reduce((a, b) => a + b, 0))));
-  const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, max / 2, max];
+  const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : max % 2 ? [0, max] : [0, max / 2, max];
   const left = 30,
     bottom = 24,
     top = 8,

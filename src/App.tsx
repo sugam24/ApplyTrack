@@ -51,7 +51,7 @@ import JobsPage, { JobForm, JobPanel } from "./features/Jobs";
 import { Organizations, SettingsPage, TrashPage } from "./features/Pages";
 import { asText, report, type Report } from "./features/Export";
 import DropsPage, { DropForm, dropTag, type CvDrop, type DropUpload } from "./features/Drops";
-import { academicTag, defaultCountries, groupOf, jobTag, type Track, type TrackView } from "./features/status";
+import { academicTag, defaultCountries, groupOf, jobTag, utcDay, type Track, type TrackView } from "./features/status";
 import {
   AppContext,
   PageHeader,
@@ -61,7 +61,7 @@ import {
   type Page,
   type Preset,
 } from "./app/context";
-import { Modal, todayIso } from "./ui/controls";
+import { Modal, niceDate, todayIso, topWindow, useTopWindow } from "./ui/controls";
 import TemplatesPage from "./features/Templates";
 import SavedLinksPage from "./features/SavedLinks";
 import Compose from "./features/Compose";
@@ -114,6 +114,7 @@ type Workspace = {
 
 export default function App() {
   const native = isTauri();
+  const shell = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<Page>("Dashboard");
   const [preset, setPreset] = useState<Preset>({});
   const [visit, bump] = useState(0);
@@ -136,6 +137,14 @@ export default function App() {
     setTrackState(t);
     localStorage.setItem("track", t);
     if (t !== "all") {
+      setPair(t);
+      localStorage.setItem("pair", t);
+    }
+  }
+  /** Shows one side on pages that have two, without changing "Both" elsewhere. */
+  function showPair(t: Track) {
+    if (track !== "all") setTrack(t);
+    else {
       setPair(t);
       localStorage.setItem("pair", t);
     }
@@ -163,11 +172,13 @@ export default function App() {
   useEffect(() => view(undefined), [page]);
   const [now, tick] = useState(() => new Date());
   const [ready, setReady] = useState(!native);
+  const readyNow = useRef(!native);
   const mail = useGmail(GMAIL && native && ready);
   const [busy, setBusy] = useState(false);
   const [prompting, setPrompting] = useState(false);
-  const [notice, message] = useState("");
-  const pending = useRef(false);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  const message = (text: string, bad = false) => setNote(text ? { text, bad } : null);
+  const failed = (error: unknown) => message(String(error), true);
   const latest = useRef<Job[]>([]);
 
   /* ---------- talking to Rust ---------- */
@@ -216,32 +227,61 @@ export default function App() {
     message("Open the desktop app to do this.");
     return false;
   }
-  async function run(action: Action) {
+  /* Changes go to Rust one at a time, in the order they were made. One that arrives while
+     another is running waits for it, so nothing the person did is dropped. */
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef<{ key: string; quiet: boolean }[]>([]);
+  /** Changes when a backup replaces the records: what was still waiting belonged to the old ones. */
+  const era = useRef(0);
+  const [stuck, setStuck] = useState("");
+  async function run(action: Action): Promise<boolean> {
     if (!native) return practice(action);
-    if (pending.current) return false;
-    pending.current = true;
-    setBusy(true);
-    setPrompting(["Export", "Import", "LocalRestore"].includes(action.kind));
-    message("");
+    // ApplyTrack's own upkeep never locks a form or clears a message.
+    const quiet = ["Load", "Notify", "Weekly"].includes(action.kind);
+    // A double click must not save twice, and a record still being saved is not
+    // saved again from the copy it is replacing.
+    const a = action as Action & { record?: { id?: string }; id?: string | null };
+    const key =
+      a.kind === "Academic" && a.record?.id
+        ? "Academic:" + a.record.id
+        : a.kind === "Save" && a.id
+          ? "Save:" + a.id
+          : JSON.stringify(action);
+    if (waiting.current.some((w) => w.key === key)) return false;
+    const entry = { key, quiet };
+    waiting.current.push(entry);
+    const born = era.current;
+    const before = line.current;
+    let release = () => {};
+    line.current = new Promise<void>((done) => (release = done));
+    if (!quiet || !readyNow.current) {
+      setBusy(true);
+      message("");
+    }
+    const files = ["Export", "Import", "LocalRestore"].includes(action.kind);
     try {
+      await before;
+      if (born !== era.current) return false;
+      if (files) setPrompting(true);
       take(await invoke<Workspace>("records", { action }));
+      setStuck("");
       if (["Import", "LocalRestore"].includes(action.kind)) {
+        era.current++;
         void mail.run("Status");
         message("Backup restored. Your previous records are in Backups.");
       }
       if (action.kind === "Export") message("Backup copy checked and saved.");
       return true;
     } catch (error) {
-      message(
-        action.kind === "Notify"
-          ? "Desktop notification failed. Check notification settings and libnotify-bin."
-          : String(error),
-      );
+      if (action.kind === "Notify") message("Desktop notification failed. Check notification settings and libnotify-bin.", true);
+      else failed(error);
+      if (!readyNow.current) setStuck(String(error));
       return false;
     } finally {
-      pending.current = false;
-      setBusy(false);
-      setPrompting(false);
+      waiting.current = waiting.current.filter((w) => w !== entry);
+      if (files) setPrompting(false);
+      if (!waiting.current.some((w) => !w.quiet)) setBusy(false);
+      release();
     }
   }
   /** Shows what the desktop side sent back after any change. */
@@ -260,19 +300,16 @@ export default function App() {
       setPapers(data.papers ?? []);
       setLetters(data.letters ?? []);
       lettersNow.current = data.letters ?? [];
+      readyNow.current = true;
       setReady(true);
   }
-  // A message while a window is open shows inside that window, not behind it.
-  const [noticeIn, setNoticeIn] = useState<Element | null>(null);
+  // Messages show in the window on top: everything behind an open window cannot be read or clicked.
+  const top = useTopWindow();
   useEffect(() => {
-    const d = notice ? [...document.querySelectorAll("dialog[open]")].pop() : undefined;
-    setNoticeIn(d ? d.querySelector(".modalbody") ?? d : null);
-  }, [notice]);
-  useEffect(() => {
-    if (!notice || busy) return;
-    const t = setTimeout(() => message(""), 9000);
+    if (!note || busy) return;
+    const t = setTimeout(() => setNote(null), note.bad ? 20000 : 9000);
     return () => clearTimeout(t);
-  }, [notice, busy]);
+  }, [note, busy]);
 
   /* ---------- derived ---------- */
   const targets = useMemo(() => {
@@ -348,7 +385,7 @@ export default function App() {
           : "Background mode is off. Closing the window quits ApplyTrack.",
       );
     } catch (error) {
-      message(String(error));
+      failed(error);
     }
   }
   async function exportIcs(ics: string, name: string) {
@@ -365,18 +402,18 @@ export default function App() {
       message("Calendar file saved. Open it with GNOME Calendar, or import it in Google Calendar under Settings › Import.");
       return true;
     } catch (error) {
-      if (String(error) !== "Cancelled") message(String(error));
+      if (String(error) !== "Cancelled") failed(error);
       return false;
     }
   }
 
   /* ---------- jobs ---------- */
   const nextSerial = (list: { serial?: number }[]) => Math.max(0, ...list.map((x) => x.serial ?? 0)) + 1;
-  function setJobStatus(job: Job, status: string) {
+  async function setJobStatus(job: Job, status: string) {
     if (status === job.status) return;
-    offerInterview(job.id, status, job.company + " · " + job.title);
-    if (native) void run({ kind: "Status", id: job.id, status, date: todayIso() });
-    else
+    if (native) {
+      if (!(await run({ kind: "Status", id: job.id, status, date: todayIso() }))) return;
+    } else
       setRecords((rs) =>
         rs.map((j) =>
           j.id === job.id
@@ -384,6 +421,7 @@ export default function App() {
             : j,
         ),
       );
+    offerInterview(job.id, status, job.company + " · " + job.title);
   }
   /* A short "Undo" after moving something to the trash or the archive. */
   const [undoable, setUndoable] = useState<{ text: string; revert: () => void } | null>(null);
@@ -392,15 +430,25 @@ export default function App() {
     const t = window.setTimeout(() => setUndoable(null), 8000);
     return () => window.clearTimeout(t);
   }, [undoable]);
-  function trashJob(job: Job, deleted: boolean) {
-    setUndoable(deleted ? { text: `Moved “${job.company} · ${job.title}” to the trash.`, revert: () => trashJob(job, false) } : null);
-    if (native) void run({ kind: "Trash", id: job.id, deleted });
-    else
-      setRecords((rs) =>
-        rs.map((j) =>
-          j.id === job.id ? { ...j, deleted, history: [stamp() + (deleted ? "Moved to trash" : "Restored"), ...j.history] } : j,
-        ),
-      );
+  async function trashJobs(list: Job[], deleted: boolean) {
+    const moved: Job[] = [];
+    for (const job of list) {
+      if (native) {
+        if (!(await run({ kind: "Trash", id: job.id, deleted }))) break;
+      } else
+        setRecords((rs) =>
+          rs.map((j) =>
+            j.id === job.id ? { ...j, deleted, history: [stamp() + (deleted ? "Moved to trash" : "Restored"), ...j.history] } : j,
+          ),
+        );
+      moved.push(job);
+    }
+    if (!deleted) setUndoable(null);
+    else if (moved.length)
+      setUndoable({
+        text: moved.length === 1 ? `Moved “${moved[0].company} · ${moved[0].title}” to the trash.` : `Moved ${moved.length} jobs to the trash.`,
+        revert: () => void trashJobs(moved, false),
+      });
   }
   /* Permanent delete: confirm first, hide the record, and only delete it
      once the undo window has passed. Nothing is ever deleted automatically. */
@@ -408,9 +456,19 @@ export default function App() {
   const [confirming, confirmPurge] = useState<{ id: string; label: string } | null>(null);
   const [undo, setUndo] = useState<{ id: string; label: string; left: number; action?: Action } | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
+  /** Deleted for good, but not yet gone from what Rust last sent. */
+  const [leaving, setLeaving] = useState<string[]>([]);
   async function commitPurge(id: string, action?: Action) {
     window.clearInterval(undoTimer.current);
     setUndo(null);
+    setLeaving((l) => [...l, id]);
+    try {
+      await finishPurge(id, action);
+    } finally {
+      setLeaving((l) => l.filter((x) => x !== id));
+    }
+  }
+  async function finishPurge(id: string, action?: Action) {
     if (action) {
       if (native) await run(action);
       else if (action.kind === "Unshelve")
@@ -419,6 +477,7 @@ export default function App() {
           categories: o.categories.filter((c) => c.id !== id),
           templates: o.templates.filter((t) => t.id !== id && t.category !== id),
         }));
+      else if (action.kind === "Untask") setPlan((p) => removeTask(p, id));
       else if (action.kind === "Unkeep") setOutreach((o) => ({ ...o, links: o.links.filter((l) => l.id !== id) }));
       return;
     }
@@ -469,7 +528,8 @@ export default function App() {
     id: string | undefined,
     all: { field: string; filename: string; encoded: string }[],
   ) {
-    const before = new Set(records.map((j) => j.id));
+    const before = new Set(latest.current.map((j) => j.id));
+    const old = latest.current.find((j) => j.id === id)?.status;
     const advert = all.find((u) => u.field === "advert");
     const uploads = all.filter((u) => u.field !== "advert");
     if (native) {
@@ -480,6 +540,8 @@ export default function App() {
       if (!id && saved) await linkMade(jobForm?.link, saved);
       const role = jobForm?.role;
       if (!id && saved && role) await run({ kind: "RoleState", watch: role.watch, key: role.key, state: "added" });
+      // "Save and add another" starts a job of its own, not a second one from the same link.
+      if (!id) setJobForm((f) => (f ? { ...f, link: undefined, role: undefined } : f));
     } else if (id) {
       setRecords((rs) =>
         rs.map((j) => (j.id === id ? { ...j, ...draft, history: [stamp() + "Edited · " + draft.status, ...j.history] } : j)),
@@ -499,9 +561,15 @@ export default function App() {
     if (!id) {
       const added = latest.current.find((j) => !before.has(j.id));
       if (added) offerInterview(added.id, draft.status, label);
-    } else if (records.find((j) => j.id === id)?.status !== draft.status) offerInterview(id, draft.status, label);
-    if (page !== "Applications" && page !== "Organizations" && page !== "Dashboard") go("Applications");
-    if (!id && pair !== "professional" && page === "Applications") setTrack("professional");
+    } else if (old !== draft.status) offerInterview(id, draft.status, label);
+    // A new job shows in the list it went to. Editing one leaves you where you were.
+    if (!id) {
+      if (page !== "Organizations" && page !== "Dashboard") {
+        showPair("professional");
+        setProView("jobs");
+      }
+      if (page !== "Applications" && page !== "Organizations" && page !== "Dashboard") go("Applications");
+    }
     return true;
   }
   useEffect(() => {
@@ -545,14 +613,14 @@ export default function App() {
       }
       message("Saved " + r.title + " as a text file.");
     } catch (error) {
-      if (String(error) !== "Cancelled") message(String(error));
+      if (String(error) !== "Cancelled") failed(error);
     }
   }
   useEffect(() => {
     if (!printing) return;
     // Print once the report is on the page; the system window offers "Print to File" for a PDF.
     const t = window.setTimeout(() => {
-      if (native) invoke("print_page").catch((e) => message(String(e)));
+      if (native) invoke("print_page").catch(failed);
       else window.print();
     }, 150);
     return () => window.clearTimeout(t);
@@ -572,16 +640,23 @@ export default function App() {
     if (native) void run({ kind: "DropStatus", id: drop.id, status });
     else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, status } : d)));
   }
-  function trashDrop(drop: CvDrop, deleted: boolean) {
-    setUndoable(deleted ? { text: `Moved the CV drop at “${drop.company}” to the trash.`, revert: () => trashDrop(drop, false) } : null);
-    if (native) void run({ kind: "DropTrash", id: drop.id, deleted });
-    else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, deleted } : d)));
+  async function trashDrop(drop: CvDrop, deleted: boolean) {
+    if (native) {
+      if (!(await run({ kind: "DropTrash", id: drop.id, deleted }))) return;
+    } else setDrops((ds) => ds.map((d) => (d.id === drop.id ? { ...d, deleted } : d)));
+    setUndoable(
+      deleted
+        ? { text: `Moved the CV drop at “${drop.company}” to the trash.`, revert: () => void trashDrop(drop, false) }
+        : null,
+    );
   }
 
   /* ---------- academics ---------- */
   const [academicForm, setAcademicForm] = useState<Academic | null>(null);
+  const academicsNow = useRef<Academic[]>([]);
+  academicsNow.current = academics;
   async function saveAcademic(record: Academic, files?: FileChanges) {
-    const before = academics.find((a) => a.id === record.id);
+    const before = academicsNow.current.find((a) => a.id === record.id);
     // Moving a program or scholarship past the planning stage records the day it
     // was sent, so Insights can count it without asking for the date.
     if (
@@ -591,11 +666,18 @@ export default function App() {
       (!before || groupOf(before.kind, before.status) === "Planned")
     )
       record = { ...record, body: { ...record.body, fields: { ...record.body.fields, "Submitted on": todayIso() } } };
-    if (before && before.status !== record.status) offerInterview(record.id, record.status, record.name);
-    if (before && !before.archived && record.archived)
-      setUndoable({ text: `Archived “${record.name}”.`, revert: () => void saveAcademic({ ...record, archived: false }) });
+    const saved = () => {
+      if (before && before.status !== record.status) offerInterview(record.id, record.status, record.name);
+      if (before?.archived && !record.archived) setUndoable(null);
+      if (before && !before.archived && record.archived)
+        setUndoable({
+          text: `Archived “${record.name}”.`,
+          revert: () => void saveAcademic({ ...(academicsNow.current.find((a) => a.id === record.id) ?? record), archived: false }),
+        });
+    };
     if (native) {
       if (!(await run({ kind: "Academic", record }))) return false;
+      saved();
       for (const file of files?.upload ?? [])
         if (
           !(await run({
@@ -621,6 +703,7 @@ export default function App() {
         ? prev.map((a) => (a.id === record.id ? record : a))
         : [{ ...record, serial: nextSerial(prev) }, ...prev],
     );
+    saved();
     return true;
   }
 
@@ -635,9 +718,14 @@ export default function App() {
   }
   function openRecord(id: string) {
     const link = outreach.links.find((l) => l.id === id);
+    const drop = drops.find((d) => d.id === id);
     if (link) {
-      setTrack(link.kind === "job" ? "professional" : "academic");
-      go("Saved links");
+      showPair(link.kind === "job" ? "professional" : "academic");
+      go("Saved links", { record: id });
+    } else if (drop) {
+      showPair("professional");
+      if (!drop.deleted) setProView("drops");
+      go(drop.deleted ? "Trash" : "Applications", { record: id });
     } else openPanel(id);
   }
   useEffect(() => {
@@ -656,7 +744,7 @@ export default function App() {
           }
           void run({ kind: "Load" });
         })
-        .catch(() => message("Desktop info unavailable. Please restart."));
+        .catch(() => message("Desktop info unavailable. Please restart.", true));
   }, []);
   useEffect(() => {
     const timer = setInterval(() => tick(new Date()), 30000);
@@ -673,16 +761,21 @@ export default function App() {
         .then(setBackground)
         .catch(() => setBackground(false));
   }, [native, ready]);
+  const notifyAgain = useRef(0);
   useEffect(() => {
-    if (!native || !ready || !plan.enabled || pending.current) return;
+    if (!native || !ready || !plan.enabled || now.getTime() < notifyAgain.current) return;
     const ids = dueIds(events, plan, now.getTime());
-    if (ids.length) void run({ kind: "Notify", ids });
+    if (!ids.length || waiting.current.some((w) => w.key.startsWith('{"kind":"Notify"'))) return;
+    // Notifications that do not work on this desktop are tried again in an hour, not every half minute.
+    void run({ kind: "Notify", ids }).then((ok) => {
+      if (!ok) notifyAgain.current = Date.now() + 60 * 60 * 1000;
+    });
   }, [native, ready, now, plan, records, academics]);
   useEffect(() => {
-    if (!ready || !native || (!records.length && !academics.length && !plan.tasks.length && !docs.length)) return;
+    if (!ready || !native) return;
     const timer = window.setInterval(() => void run({ kind: "Load" }), 60 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [ready, native, records.length, academics.length, plan.tasks.length, docs.length]);
+  }, [ready, native]);
   /* ---------- watched companies: once a day while ApplyTrack runs ---------- */
   async function checkWatches(list: string[]) {
     // No ids: every company not checked today, such as one just added.
@@ -692,10 +785,11 @@ export default function App() {
     setChecking(true);
     try {
       const data = await invoke<Workspace>("check_watches", { ids });
-      if (!pending.current) take(data);
-      else setTimeout(() => void run({ kind: "Load" }), 1000);
+      // While something is being saved, what came back may already be older than that change.
+      if (!waiting.current.length) take(data);
+      else void run({ kind: "Load" });
     } catch (e) {
-      message(String(e));
+      failed(e);
     } finally {
       checkingRef.current = false;
       setChecking(false);
@@ -720,7 +814,7 @@ export default function App() {
   const weeklyTried = useRef("");
   useEffect(() => {
     const w = plan.weekly;
-    if (!native || !ready || !w?.notify || pending.current) return;
+    if (!native || !ready || !w?.notify) return;
     const week = weekKey(w, now);
     if (!week || week === w.last || weeklyTried.current === week) return;
     weeklyTried.current = week;
@@ -733,16 +827,17 @@ export default function App() {
   pageRef.current = page;
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (!e.ctrlKey) return;
-      const open = document.querySelector<HTMLDialogElement>("dialog[open]");
+      if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+      const pressed = e.key.toLowerCase();
+      const open = topWindow();
       if (open) {
-        if (e.key === "Enter") {
+        if (pressed === "enter" && !e.defaultPrevented) {
           e.preventDefault();
           open.querySelector("form")?.requestSubmit();
         }
         return;
       }
-      if (e.key === "k") {
+      if (pressed === "k") {
         e.preventDefault();
         const focusSearch = () => {
           const s = document.getElementById("page-search") as HTMLInputElement | null;
@@ -755,7 +850,7 @@ export default function App() {
           requestAnimationFrame(() => requestAnimationFrame(focusSearch));
         }
       }
-      if (e.key === "n") {
+      if (pressed === "n") {
         e.preventDefault();
         const add = document.getElementById("add-record");
         if (add) add.click();
@@ -774,15 +869,16 @@ export default function App() {
       .catch(() => setRates(null));
   }, [native, ready]);
 
+  const gone = new Set([...leaving, ...(undo ? [undo.id] : [])]);
   const ctx: Ctx = {
     native,
     busy,
-    jobs: undo ? records.filter((j) => j.id !== undo.id) : records,
-    academics: undo ? academics.filter((x) => x.id !== undo.id) : academics,
-    drops: undo ? drops.filter((x) => x.id !== undo.id) : drops,
-    plan,
+    jobs: gone.size ? records.filter((j) => !gone.has(j.id)) : records,
+    academics: gone.size ? academics.filter((x) => !gone.has(x.id)) : academics,
+    drops: gone.size ? drops.filter((x) => !gone.has(x.id)) : drops,
+    plan: gone.size ? { ...plan, tasks: plan.tasks.filter((t) => !gone.has(t.id)) } : plan,
     docs,
-    events,
+    events: gone.size ? events.filter((e) => !gone.has(e.id) && !gone.has(e.parent ?? "") && !gone.has(e.target)) : events,
     folder,
     now,
     targets,
@@ -797,8 +893,9 @@ export default function App() {
     pair: track === "all" ? pair : track,
     notify: message,
     editJob: (job, company) => setJobForm({ job, company }),
-    setJobStatus,
-    trashJob,
+    setJobStatus: (job, status) => void setJobStatus(job, status),
+    trashJob: (job, deleted) => void trashJobs([job], deleted),
+    trashJobs,
     editDrop: (what) => setDropForm(what),
     proView,
     setProView,
@@ -807,8 +904,16 @@ export default function App() {
     exportRecord: (id, format) => void exportRecord(id, format),
     exportReport: (r, format, text) => void exportReport(r, format, text),
     setDropStatus,
-    trashDrop,
-    purge: (id, label) => confirmPurge({ id, label }),
+    trashDrop: (drop, deleted) => void trashDrop(drop, deleted),
+    purge: (id, label) => {
+      const uses = academics.filter((a) => a.kind === "PhD" && a.links.includes(id) && !gone.has(a.id));
+      if (academics.find((a) => a.id === id)?.kind === "University" && uses.length)
+        message(
+          `“${label}” is still the university of “${uses[0].name}”${uses.length > 1 ? ` and ${uses.length - 1} more` : ""}. Give ${uses.length > 1 ? "those programs" : "that program"} another university or delete ${uses.length > 1 ? "them" : "it"} first.`,
+          true,
+        );
+      else confirmPurge({ id, label });
+    },
     bulkStatus,
     editAcademic: (r) => {
       openPanel("");
@@ -817,7 +922,7 @@ export default function App() {
     newAcademic: (kind, extra) => setAcademicForm(newRecord(kind, extra)),
     saveAcademic,
     schedule: (task) => setTaskDraft({ task, interview: false }),
-    openLink: (url) => void openExternal(url, native).catch((e) => message(String(e))),
+    openLink: (url) => void openExternal(url, native).catch(failed),
     exportIcs,
     background: native ? { on: background, set: toggleBackground } : undefined,
     outreach,
@@ -850,7 +955,7 @@ export default function App() {
     mine: plan.placeholders ?? {},
     cvs,
     deleteLater: (id, label, action) => startPurge(id, label, action),
-    hidden: new Set(undo?.action ? [undo.id] : []),
+    hidden: gone,
   };
 
   const overdue = events.filter((e) => e.kind !== "Reminder" && (e.state === "Overdue" || e.state === "Today")).length;
@@ -858,7 +963,7 @@ export default function App() {
   const panelAcademic = academics.find((a) => a.id === panel);
   const pairName = ctx.pair === "academic" ? "Academics" : "Professional";
   const status = native
-    ? [...(GMAIL ? [mail.label] : []), verified ? "Backed up " + verified.slice(0, 10) : "Backup runs daily"].join(" · ")
+    ? [...(GMAIL ? [mail.label] : []), verified ? "Backed up " + niceDate(utcDay(verified)) : "Backup runs daily"].join(" · ")
     : "Practice mode · records disappear when you reload";
   const heads: Record<Page, { sub?: string; switcher?: "both" | "pair" }> = {
     Dashboard: { switcher: "both" },
@@ -899,7 +1004,7 @@ export default function App() {
 
   return (
     <AppContext.Provider value={ctx}>
-      <div className="shell" data-theme={theme} data-large={large}>
+      <div className="shell" ref={shell} data-theme={theme} data-large={large}>
         <a className="skip" href="#page-heading">
           Skip to content
         </a>
@@ -951,53 +1056,47 @@ export default function App() {
           <PageHeader title={page === "Trash" ? "Trash & archive" : page} sub={heads[page].sub} switcher={heads[page].switcher} />
           {!native && <p className="practice">Practice mode · records disappear when you reload or close the browser.</p>}
           {prompting && <p role="status" className="toast">Waiting for the file window… it may be behind ApplyTrack.</p>}
-          {notice &&
-            noticeIn?.isConnected &&
-            !jobForm &&
-            !academicForm &&
-            !dropForm &&
-            createPortal(
-              <p role="alert" className="callout dialognotice">
-                {notice}
-                <button className="link" onClick={() => message("")}>
-                  Dismiss
-                </button>
-              </p>,
-              noticeIn,
-            )}
-          {notice && !noticeIn?.isConnected && !jobForm && !academicForm && !dropForm && !writing.length && (
-            <p role="status" className="toast">
-              {notice}
-              <button className="link" onClick={() => message("")}>
-                Dismiss
-              </button>
-            </p>
-          )}
-          {undoable && !undo && (
-            <p role="status" className="toast">
-              {undoable.text}
-              <button
-                className="link"
-                onClick={() => {
-                  undoable.revert();
-                  setUndoable(null);
-                }}
-              >
-                Undo
-              </button>
-            </p>
-          )}
-          {undo && (
-            <p role="status" className="toast">
-              {undo.action ? `Deleted “${undo.label}”.` : `Deleted “${undo.label}” forever.`}
-              <button className="link" onClick={cancelPurge}>
-                Undo ({undo.left})
-              </button>
-            </p>
+          {createPortal(
+            (note || (undoable && !undo) || undo) && (
+              <div className="toasts">
+                {note && (
+                  <p role={note.bad ? "alert" : "status"} className={"toast" + (note.bad ? " bad" : "")}>
+                    {note.text}
+                    <button type="button" className="link" onClick={() => setNote(null)}>
+                      Dismiss
+                    </button>
+                  </p>
+                )}
+                {undoable && !undo && (
+                  <p role="status" className="toast">
+                    {undoable.text}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        undoable.revert();
+                        setUndoable(null);
+                      }}
+                    >
+                      Undo
+                    </button>
+                  </p>
+                )}
+                {undo && (
+                  <p role="status" className="toast">
+                    {undo.action ? `Deleted “${undo.label}”.` : `Deleted “${undo.label}” forever.`}
+                    <button type="button" className="link" onClick={cancelPurge}>
+                      Undo ({undo.left})
+                    </button>
+                  </p>
+                )}
+              </div>
+            ),
+            top?.isConnected ? top : (shell.current ?? document.body),
           )}
           {!ready && !busy && (
             <div className="empty">
-              <p>Opening your records…</p>
+              <p>{stuck || "Opening your records…"}</p>
               <button onClick={() => run({ kind: "Load" })}>Try again</button>
             </div>
           )}
@@ -1017,17 +1116,17 @@ export default function App() {
                 (ctx.pair === "academic" ? (
                   <AcademicsPage preset={preset} />
                 ) : proView === "drops" ? (
-                  <DropsPage />
+                  <DropsPage record={preset.record} />
                 ) : (
                   <JobsPage preset={preset} />
                 ))}
               {page === "Templates" && <TemplatesPage />}
-              {page === "Saved links" && <SavedLinksPage />}
+              {page === "Saved links" && <SavedLinksPage record={preset.record} />}
               {page === "Company watch" && <WatchPage />}
               {page === "Weekly summary" && <WeeklyPage />}
               {page === "Calendar" && (
                 <Planner
-                  initialFilter={preset.calendar ?? ""}
+                  initialFilter={preset.calendar}
                   initialDate={preset.date}
                   openSettings={() => showReminders(true)}
                 />
@@ -1136,7 +1235,6 @@ export default function App() {
           link={jobForm?.link}
           onClose={() => setJobForm(null)}
           save={saveJob}
-          error={jobForm ? notice : ""}
         />
         <DropForm
           open={!!dropForm}
@@ -1144,7 +1242,6 @@ export default function App() {
           from={dropForm?.from}
           onClose={() => setDropForm(null)}
           save={saveDrop}
-          error={dropForm ? notice : ""}
         />
         <AcademicEditor
           open={!!academicForm}

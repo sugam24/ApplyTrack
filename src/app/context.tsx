@@ -1,5 +1,5 @@
 /* What every page can read and do. App fills this in once. */
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink } from "lucide-react";
 import type { Job } from "../features/jobs";
@@ -50,6 +50,8 @@ export type Preset = {
   country?: string;
   calendar?: string;
   date?: string;
+  /** A record to bring into view, such as one CV drop. */
+  record?: string;
 };
 
 export type Action = { kind: string; [key: string]: unknown };
@@ -77,10 +79,13 @@ export type Ctx = {
   setTrack: (t: TrackView) => void;
   /** Academics or Professional, for pages that show one at a time. */
   pair: Track;
-  notify: (text: string) => void;
+  /** Shows a short message; `bad` when something went wrong. */
+  notify: (text: string, bad?: boolean) => void;
   editJob: (job?: Job, company?: string) => void;
   setJobStatus: (job: Job, status: string) => void;
   trashJob: (job: Job, deleted: boolean) => void;
+  /** The same for several jobs, one after another, with one Undo for all of them. */
+  trashJobs: (jobs: Job[], deleted: boolean) => Promise<void>;
   /** Opens the CV drop form: a new drop, an edit, or dropping again from an earlier one. */
   editDrop: (what: { drop?: CvDrop; from?: CvDrop }) => void;
   setDropStatus: (drop: CvDrop, status: string) => void;
@@ -271,6 +276,19 @@ export function LinkOut({ url, children }: { url: string; children?: ReactNode }
 }
 
 /** Adds https:// to "example.com" so a typed address becomes a link. */
+/** Brings one record into view on the page that lists it, and marks it for a moment. */
+export function useSpot(record?: string) {
+  useEffect(() => {
+    if (!record) return;
+    const el = document.querySelector<HTMLElement>(`[data-record~="${CSS.escape(record)}"]`);
+    if (!el) return;
+    el.scrollIntoView?.({ block: "center" });
+    el.classList.add("spot");
+    const t = window.setTimeout(() => el.classList.remove("spot"), 2500);
+    return () => window.clearTimeout(t);
+  }, [record]);
+}
+
 export function webAddress(value: string) {
   const v = value.trim();
   if (!v) return "";

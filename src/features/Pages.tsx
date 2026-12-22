@@ -68,6 +68,7 @@ export function Organizations() {
               key={key}
               className="orgcard"
               onClick={() => app.go("Applications", { query: roles[0].company })}
+              tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) app.go("Applications", { query: roles[0].company }); }}
             >
               <header>
                 <span className="orgicon">
@@ -213,10 +214,10 @@ export function SettingsPage({
             in Backups. Uninstalling ApplyTrack never touches this folder.
           </p>
           <p className="muted">
-            {verified ? "Last automatic copy · " + verified + " UTC" : "No automatic copy yet. One is made each day you use ApplyTrack."}
+            {verified ? "Last automatic copy · " + new Date(verified.replace(" ", "T") + "Z").toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "No automatic copy yet. One is made each day you use ApplyTrack."}
           </p>
           <div className="inline">
-            <button onClick={() => invoke("document_file", { digest: null, action: "folder" }).catch((e) => app.notify(String(e)))}>
+            <button onClick={() => invoke("document_file", { digest: null, action: "folder" }).catch((e) => app.notify(String(e), true))}>
               <FolderOpen /> Open ApplyTrack folder
             </button>
             <button disabled={busy} className="primary" onClick={() => app.run({ kind: "Export" })}>

@@ -7,7 +7,8 @@ import { dropTag } from "./Drops";
 import type { Doc } from "./Vault";
 import type { Plan } from "./schedule";
 import { describe } from "./Attach";
-import { academicTag, countryOf, groupOf, jobTag } from "./status";
+import { academicTag, countryOf, groupOf, historyDate, jobTag, utcDay } from "./status";
+import { day } from "./schedule";
 import { niceDate } from "../ui/controls";
 
 export type Section = { heading: string; rows?: [string, string][]; text?: string; list?: string[] };
@@ -35,7 +36,7 @@ function common(id: string, s: Source): Section[] {
   const tasks = s.plan.tasks
     .filter((t) => t.target === id)
     .sort((a, b) => a.due.localeCompare(b.due))
-    .map((t) => `${niceDate(t.due.slice(0, 10))} · ${t.kind} · ${t.title}${s.plan.marks[t.id] === "done" ? " (done)" : ""}`);
+    .map((t) => `${niceDate(day(t.due))} · ${t.kind} · ${t.title}${s.plan.marks[t.id] === "done" ? " (done)" : ""}`);
   if (tasks.length) out.push({ heading: "Calendar", list: tasks });
   return out;
 }
@@ -72,7 +73,7 @@ export function report(id: string, s: Source): Report | undefined {
     if (job.history.length)
       sections.push({
         heading: "History",
-        list: job.history.map((h) => h.replace(/^(\d{4}-\d\d-\d\d)[ T][\d:]+( UTC)? · /, (_, d: string) => niceDate(d) + " · ")),
+        list: job.history.map((h) => h.replace(/^\d{4}-\d\d-\d\d[ T][\d:]+( UTC)? · /, () => niceDate(historyDate(h)) + " · ")),
       });
     return {
       title: `${jobTag(job)} · ${job.title}`,
@@ -170,6 +171,6 @@ export function asText(r: Report, made = new Date()) {
     if (s.text) lines.push(s.text);
     lines.push("");
   }
-  lines.push(`Exported from ApplyTrack on ${niceDate(made.toISOString().slice(0, 10))}`);
+  lines.push(`Exported from ApplyTrack on ${niceDate(utcDay(made.toISOString()))}`);
   return lines.join("\n") + "\n";
 }

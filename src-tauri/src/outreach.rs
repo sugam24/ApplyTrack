@@ -349,6 +349,13 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
         }
         if !status.is_empty() {
             record.status = status.clone();
+            // The day it went out, as when the status is changed anywhere else.
+            if status == "Submitted" && matches!(record.kind.as_str(), "PhD" | "Scholarship") {
+                let on = record.body.fields.entry("Submitted on".into()).or_default();
+                if on.is_empty() {
+                    *on = email.sent.clone();
+                }
+            }
         }
         if record.kind == "Professor" {
             record.body.contacts.push(academic::Contact {
@@ -396,7 +403,7 @@ pub fn sent(tx: &Connection, s: Sent) -> Result<()> {
 }
 
 fn web(url: &str) -> Result<()> {
-    let parsed = tauri::Url::parse(url)?;
+    let parsed = tauri::Url::parse(url).map_err(|_| "Save a link that starts with https://")?;
     if !matches!(parsed.scheme(), "http" | "https")
         || parsed.host_str().is_none()
         || !parsed.username().is_empty()

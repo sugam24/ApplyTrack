@@ -376,9 +376,9 @@ function ItemPanel({ e, close }: { e: Event; close: () => void }) {
               <button
                 disabled={app.busy}
                 className="danger"
-                onClick={async () => {
-                  if (!window.confirm('Delete "' + task.title + '"? This cannot be undone.')) return;
-                  if (await app.act({ kind: "Untask", id: task.id })) close();
+                onClick={() => {
+                  close();
+                  app.deleteLater(task.id, task.title, { kind: "Untask", id: task.id });
                 }}
               >
                 Delete
@@ -443,16 +443,27 @@ export function ReminderSettings({ open, onClose }: { open: boolean; onClose: ()
   const { plan, native, busy } = app;
   const [rules, setRules] = useState<Plan["rules"]>({});
   const [enabled, setEnabled] = useState(plan.enabled);
-  const [note, report] = useState("");
   useEffect(() => {
     if (!open) return;
     setRules({ ...defaults, ...plan.rules });
     setEnabled(plan.enabled);
-    report("");
   }, [open]);
   const sections = ["Professional", "Academics", "Interviews and meetings"];
   return (
     <Modal open={open} onClose={onClose} busy={busy} title="Reminders" label="Reminder settings">
+      <form
+        className="recordform"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const clean = Object.fromEntries(
+            Object.keys(defaults).map((k) => [k, [...new Set(rules[k] ?? [])].slice(0, 20)]),
+          );
+          if (await app.act({ kind: "Reminders", rules: clean, enabled: native ? enabled : plan.enabled })) {
+            app.notify("Reminder settings saved.");
+            onClose();
+          }
+        }}
+      >
       <p className="muted">
         Reminders tell you when something needs attention. They never add rows to the calendar. Remove every value to turn one off.
       </p>
@@ -498,27 +509,15 @@ export function ReminderSettings({ open, onClose }: { open: boolean; onClose: ()
           )}
         </section>
       )}
-      {note && <p role="status">{note}</p>}
       <footer className="formfoot">
         <button type="button" onClick={onClose}>
-          Close
+          Cancel
         </button>
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={async () => {
-            const clean = Object.fromEntries(
-              Object.keys(defaults).map((k) => [k, [...new Set(rules[k] ?? [])].slice(0, 20)]),
-            );
-            if (await app.act({ kind: "Reminders", rules: clean, enabled: native ? enabled : plan.enabled })) {
-              report("Reminder settings saved.");
-              onClose();
-            }
-          }}
-        >
+        <button className="primary" disabled={busy}>
           Save reminders
         </button>
       </footer>
+      </form>
     </Modal>
   );
 }
@@ -597,9 +596,10 @@ function TimeGrid({
                 const t = Temporal.Instant.from(new Date(e.effective).toISOString()).toZonedDateTimeISO(zone());
                 const start = t.hour * 60 + t.minute;
                 const len = Math.max(30, (e as Task).minutes || 30);
+                // Earlier items still running when this one starts push it to the right.
                 const overlaps = timed
                   .slice(0, i)
-                  .filter((o) => Math.abs(Date.parse(o.effective) - Date.parse(e.effective)) < len * 60000).length;
+                  .filter((o) => o.timestamp + Math.max(30, (o as Task).minutes || 30) * 60000 > e.timestamp).length;
                 return (
                   <button
                     key={e.id}
@@ -689,7 +689,8 @@ export default function Planner({
   initialDate,
   openSettings,
 }: {
-  initialFilter: string;
+  /** Set when another page asks for a view: "" is everything. */
+  initialFilter?: string;
   initialDate?: string;
   openSettings: () => void;
 }) {
@@ -699,10 +700,13 @@ export default function Planner({
   const [cursor, move] = useState(initialDate || today);
   const [view, setView] = useState<View>(
     () =>
-      initialDate ? "Day" : initialFilter ? "Agenda" : (localStorage.getItem("calendarView") as View) || "Month",
+      initialDate ? "Day" : initialFilter !== undefined ? "Agenda" : (localStorage.getItem("calendarView") as View) || "Month",
   );
-  const [filter, setFilter] = useState(() => initialFilter || localStorage.getItem("calendarFilter") || "");
-  useEffect(() => localStorage.setItem("calendarFilter", filter), [filter]);
+  const [filter, setFilter] = useState(() => initialFilter ?? (initialDate ? "" : localStorage.getItem("calendarFilter") ?? ""));
+  useEffect(() => {
+    // Overdue and Today are asked for from the dashboard, not a lasting choice.
+    if (filter in filters) localStorage.setItem("calendarFilter", filter);
+  }, [filter]);
   const [creating, create] = useState<Task | null>(null);
   const [focused, focus] = useState("");
   const [jump, setJump] = useState(false);

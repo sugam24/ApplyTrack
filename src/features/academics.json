@@ -10,6 +10,7 @@
     "fields": [
       "Country",
       "City",
+      "Time zone",
       "Website",
       "Departments",
       "Apply by",
@@ -37,6 +38,7 @@
     ],
     "fields": [
       "Email addresses",
+      "Time zone",
       "Department",
       "Research areas",
       "Match rating",

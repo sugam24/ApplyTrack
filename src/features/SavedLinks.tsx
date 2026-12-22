@@ -2,7 +2,7 @@
    optional note and apply-by date, that can become a record later. */
 import { useState } from "react";
 import { Bookmark, Plus } from "lucide-react";
-import { LinkOut, Tag, useApp, webAddress } from "../app/context";
+import { LinkOut, Tag, useApp, useSpot, webAddress } from "../app/context";
 import { Chips, DateField, Field, Menu, Modal, Segmented, niceDate, todayIso } from "../ui/controls";
 import { Due } from "./Academics";
 import { academicTag, jobTag } from "./status";
@@ -10,11 +10,12 @@ import type { SavedLink } from "./mail";
 
 const blank = (kind: SavedLink["kind"]): SavedLink => ({ id: "", kind, url: "", note: "", apply_by: "", added: "", record: "" });
 
-export default function SavedLinksPage() {
+export default function SavedLinksPage({ record }: { record?: string }) {
   const app = useApp();
+  useSpot(record);
   const { outreach, busy, hidden, pair } = app;
   const kind: SavedLink["kind"] = pair === "academic" ? "program" : "job";
-  const [show, setShow] = useState<"open" | "done">("open");
+  const [show, setShow] = useState<"open" | "done">(() => (outreach.links.some((l) => l.id === record && l.record) ? "done" : "open"));
   const [editing, edit] = useState<SavedLink | null>(null);
   const [asking, ask] = useState<SavedLink | null>(null);
   const mine = outreach.links.filter((l) => l.kind === kind && !hidden.has(l.id));
@@ -52,7 +53,7 @@ export default function SavedLinksPage() {
           {list.map((l) => {
             const made = l.record ? recordName(l.record) : null;
             return (
-              <li key={l.id} className="savedlink">
+              <li key={l.id} className="savedlink" data-record={l.id}>
                 <div className="main">
                   <LinkOut url={l.url}>{prettyLink(l.url)}</LinkOut>
                   {l.note && <p>{l.note}</p>}
@@ -157,7 +158,10 @@ export function LinkForm({ link, onClose }: { link: SavedLink | null; onClose: (
   return (
     <Modal open={!!link} onClose={onClose} busy={app.busy} title={link?.id ? "Edit saved link" : "Save a link for later"} label="Saved link">
       {link && (
-        <form className="recordform" onSubmit={submit} onChange={() => problem.startsWith("Already") || report("")}>
+        <form className="recordform" onSubmit={submit} onChange={(e) => {
+            // "Already saved" is about one address: another address is checked again.
+            if ((e.target as unknown as HTMLInputElement).name === "url" || !problem.startsWith("Already")) report("");
+          }}>
           <div className="grid">
             <Field label="Link" wide>
               <input name="url" defaultValue={link.url} placeholder="https://…" autoFocus required />

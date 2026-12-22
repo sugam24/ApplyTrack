@@ -115,7 +115,10 @@ fn current(tx: &Connection, letter: &str) -> Result<Option<Version>> {
 fn add_version(tx: &Connection, letter: &str, record: &str, file: &str, text: &str, note: &str) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
-        &format!("INSERT INTO letter_versions(id,letter,file,text,added,note) VALUES(?,?,?,?,{NOW},?)"),
+        // Later than every other version, even one made in the same millisecond.
+        &format!(
+            "INSERT INTO letter_versions(id,letter,file,text,added,note) VALUES(?1,?2,?3,?4,(SELECT max({NOW},coalesce(strftime('%Y-%m-%d %H:%M:%f',max(added),'+0.002 seconds'),'')) FROM letter_versions WHERE letter=?2),?5)"
+        ),
         params![id, letter, file, text, note],
     )?;
     if !file.is_empty() {
@@ -199,9 +202,9 @@ pub fn save(tx: &Connection, mut l: Letter, text: Option<String>, upload: Option
     Ok(l.id)
 }
 
-/// Whether a stored time is from today (UTC, as stored).
+/// Whether a stored (UTC) time falls on today, on the person's own calendar.
 fn same_day(tx: &Connection, added: &str) -> Result<bool> {
-    Ok(tx.query_row("SELECT date(?)=date('now')", [added], |r| r.get(0))?)
+    Ok(tx.query_row("SELECT date(?,'localtime')=date('now','localtime')", [added], |r| r.get(0))?)
 }
 
 /// Marks a version as the one sent with the application on `date`, or clears it.
@@ -219,7 +222,14 @@ pub fn submit(tx: &Connection, version: &str, date: &str) -> Result<()> {
 /// Makes an earlier version the current one again.
 pub fn make_current(tx: &Connection, version: &str) -> Result<()> {
     require(tx)?;
-    if tx.execute(&format!("UPDATE letter_versions SET added={NOW} WHERE id=?"), [version])? != 1 {
+    // Always later than every other version, even within the same millisecond.
+    if tx.execute(
+        &format!(
+            "UPDATE letter_versions SET added=(SELECT max({NOW},strftime('%Y-%m-%d %H:%M:%f',max(added),'+0.002 seconds')) FROM letter_versions WHERE letter=(SELECT letter FROM letter_versions WHERE id=?1)) WHERE id=?1"
+        ),
+        [version],
+    )? != 1
+    {
         return Err("Version not found. Reload and try again.".into());
     }
     Ok(())

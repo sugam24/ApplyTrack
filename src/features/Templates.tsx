@@ -70,7 +70,7 @@ export default function TemplatesPage() {
         app.notify(added === "0" ? "No new templates in that file: every one is already here." : `Added ${added} template${added === "1" ? "" : "s"}.`);
       } else app.notify("Templates saved as a text file.");
     } catch (e) {
-      if (String(e) !== "Cancelled") app.notify(String(e));
+      if (String(e) !== "Cancelled") app.notify(String(e), true);
     }
   }
   const blankTemplate = (): Template => ({ id: "", category: current?.id ?? "", name: "", subject: "", body: "", follow_up: null });

@@ -28,6 +28,7 @@ import {
   Tag,
   groupColor,
   useApp,
+  useSpot,
   webAddress,
 } from "../app/context";
 import {
@@ -123,11 +124,12 @@ function CvLink({ value }: { value: string }) {
   );
 }
 
-export default function DropsPage() {
+export default function DropsPage({ record }: { record?: string }) {
   const app = useApp();
+  useSpot(record);
   const { drops, busy, now } = app;
   const active = drops.filter((d) => !d.deleted);
-  const [filters, setFilter] = useRemembered("drops", { kw: noKeywords as Keywords, group: "" });
+  const [filters, setFilter] = useRemembered("drops", { kw: noKeywords as Keywords, group: "" }, record ? { group: "" , kw: noKeywords } : {});
   const { kw, group } = filters;
   const setGroup = (v: string) => setFilter("group", v);
   const search = (text: string) => setFilter("kw", { ...kw, terms: [], text });
@@ -233,7 +235,7 @@ function DropCard({ thread }: { thread: DropThread }) {
   const site =
     d.website || [...thread.earlier].map((x) => x.website).find(Boolean) || "";
   return (
-    <article className="card dropcard" aria-label={`CV drop ${d.company}`}>
+    <article className="card dropcard" data-record={[d, ...earlier].map((x) => x.id).join(" ")} aria-label={`CV drop ${d.company}`}>
       <header>
         <Tag value={dropTag(d)} track="professional" />
         <div className="dropname">
@@ -379,7 +381,6 @@ export function DropForm({
   from,
   onClose,
   save,
-  error,
 }: {
   open: boolean;
   /** A drop being edited. */
@@ -388,7 +389,6 @@ export function DropForm({
   from?: CvDrop;
   onClose: () => void;
   save: (drop: CvDrop, uploads: DropUpload[]) => Promise<boolean>;
-  error: string;
 }) {
   const app = useApp();
   const { busy, native, docs, jobs, drops } = app;
@@ -601,9 +601,9 @@ export function DropForm({
             </Field>
           </div>
         </section>
-        {(problem || error) && (
+        {problem && (
           <p role="alert" className="callout danger">
-            {problem || error}
+            {problem}
           </p>
         )}
         <footer className="formfoot">

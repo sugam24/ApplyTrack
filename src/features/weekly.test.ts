@@ -65,3 +65,8 @@ describe("letters", () => {
     expect(letterStatus({ ...l, versions: [v("1")] }).key).toBe("final");
   });
 });
+
+it("names a calendar item without a record once", () => {
+  const s = { from: "2026-12-16", at: "2026-12-22", to: "2026-12-29", sent: [], replies: [], follow: [], due: [{ target: "", date: "2026-12-23", what: "", label: "Buy stamps", tag: "", track: "professional" as const }] };
+  expect(asText(s as unknown as Parameters<typeof asText>[0], (d) => d)).toContain("- 2026-12-23  Buy stamps\n");
+});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { windowOpened } from "../ui/controls";
 import { X, ZoomIn, ZoomOut, ExternalLink, FolderOpen } from "lucide-react";
 
 export type Viewable = { digest: string; filename: string; path?: string | null };
@@ -89,20 +90,40 @@ export default function Viewer({
       .then((b) => setData(bytes(b)))
       .catch((e) => setError(String(e)));
   }, [doc.digest, type]);
-  const url = useRef<string>("");
-  if (type === "image" && data && !url.current)
-    url.current = URL.createObjectURL(new Blob([data.slice()]));
+  const [url, setUrl] = useState("");
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
+    if (type !== "image" || !data) return;
+    const mime = /\.png$/i.test(doc.filename) ? "image/png" : "image/jpeg";
+    const made = URL.createObjectURL(new Blob([data.slice()], { type: mime }));
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [data, type, doc.filename]);
+  // A real window of its own, so it opens above a form or record and gets Escape first.
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    d.focus();
+    const closed = windowOpened(d);
     return () => {
-      window.removeEventListener("keydown", key);
-      if (url.current) URL.revokeObjectURL(url.current);
+      closed();
+      if (d.open) d.close();
     };
-  }, [onClose]);
+  }, []);
   return (
-    <div className="overlay viewer" role="dialog" aria-label={doc.filename}>
-      <section className="panel">
+    <dialog
+      ref={ref}
+      tabIndex={-1}
+      className="viewer"
+      aria-label={doc.filename}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
         <header>
           <h2 title={doc.path ?? undefined}>{doc.filename}</h2>
           <div className="inline">
@@ -156,12 +177,11 @@ export default function Viewer({
           ) : type === "pdf" ? (
             <Pdf data={data} zoom={zoom} />
           ) : type === "image" ? (
-            <img src={url.current} alt={doc.filename} />
+            url && <img src={url} alt={doc.filename} />
           ) : (
             <pre>{new TextDecoder().decode(data)}</pre>
           )}
         </div>
-      </section>
-    </div>
+    </dialog>
   );
 }

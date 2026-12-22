@@ -27,6 +27,8 @@ export default function WatchPage() {
   const setRole = (r: Role, state: Role["state"]) => void app.run({ kind: "RoleState", watch: r.watch, key: r.key, state });
   async function later(r: Role) {
     const company = byId.get(r.watch)?.name ?? "";
+    // Saved already, from here or by hand: one link is enough.
+    if (app.outreach.links.some((l) => l.kind === "job" && l.url === r.url)) return setRole(r, "saved");
     const ok = await app.run({
       kind: "Keep",
       link: { id: crypto.randomUUID(), kind: "job", url: r.url, note: company + ": " + r.title + (r.location ? " (" + r.location + ")" : ""), apply_by: "", added: todayIso(), record: "" },

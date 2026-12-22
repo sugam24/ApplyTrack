@@ -133,10 +133,16 @@ export const tag = (kind: "J" | "A" | "D", serial: number | undefined) =>
 export const jobTag = (j: Job) => tag("J", j.serial);
 export const academicTag = (a: Academic) => tag("A", a.serial);
 
-/** Timestamps in history look like "2026-12-20 08:25:37 UTC · Applied". */
+/** The local calendar day of a UTC time such as "2026-12-20 20:25:37". */
+export function utcDay(time: string) {
+  const at = new Date(time.trim().replace(" ", "T").replace(/Z?$/, "Z"));
+  if (!/\d\d:\d\d/.test(time) || !Number.isFinite(at.getTime())) return time.slice(0, 10);
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+}
+/** Timestamps in history look like "2026-12-20 08:25:37 UTC · Applied"; the day is the person's own. */
 export function historyDate(entry: string) {
-  const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)/.exec(entry);
-  return m ? m[1] : "";
+  const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)/.exec(entry);
+  return m ? utcDay(m[1] + " " + m[2]) : "";
 }
 export function lastUpdate(job: Job) {
   for (const h of job.history) {

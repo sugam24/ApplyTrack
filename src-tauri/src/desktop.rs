@@ -164,6 +164,21 @@ fn valid_calendar(ics: &str) -> bool {
         && ics.len() < 20_000_000
 }
 
+/// "June" becomes "June.ics". The save window only asked about replacing the name as
+/// typed, so a file that already has the longer name is never overwritten.
+fn with_extension(path: PathBuf, ext: &str) -> Result<PathBuf> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return Ok(path);
+    }
+    let mut name = path.file_name().ok_or("Give the file a name")?.to_os_string();
+    name.push(format!(".{ext}"));
+    let path = path.with_file_name(name);
+    if path.exists() {
+        return Err(format!("A file called “{}” already exists. Choose another name.", path.file_name().unwrap_or_default().to_string_lossy()).into());
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 pub async fn export_calendar(ics: String, name: String) -> std::result::Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<()> {
@@ -180,9 +195,7 @@ pub async fn export_calendar(ics: String, name: String) -> std::result::Result<(
             "--title=Export calendar (not encrypted)",
             &format!("--filename={name}.ics"),
         ])?);
-        if path.extension() != Some(std::ffi::OsStr::new("ics")) {
-            return Err("Use a file name ending in .ics".into());
-        }
+        let path = with_extension(path, "ics")?;
         let mut file =
             tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
         file.write_all(ics.as_bytes())?;
@@ -214,9 +227,7 @@ pub async fn export_text(text: String, name: String) -> std::result::Result<(), 
             "--title=Save record as text",
             &format!("--filename={name}.txt"),
         ])?);
-        if path.extension() != Some(std::ffi::OsStr::new("txt")) {
-            return Err("Use a file name ending in .txt".into());
-        }
+        let path = with_extension(path, "txt")?;
         let mut file =
             tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid destination")?)?;
         file.write_all(text.as_bytes())?;
@@ -305,6 +316,16 @@ pub async fn open_mail(url: String) -> std::result::Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_missing_extension_is_added_and_nothing_is_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        assert_eq!(super::with_extension(at("plan.ics"), "ics").unwrap(), at("plan.ics"));
+        assert_eq!(super::with_extension(at("Plan.ICS"), "ics").unwrap(), at("Plan.ICS"));
+        assert_eq!(super::with_extension(at("v1.5 plan"), "txt").unwrap(), at("v1.5 plan.txt"));
+        std::fs::write(at("plan.txt"), "kept").unwrap();
+        assert!(super::with_extension(at("plan"), "txt").unwrap_err().to_string().contains("already exists"));
+    }
     #[test]
     fn mail_links_carry_only_subject_and_body() {
         assert!(mail_link("mailto:prof@example.edu?subject=Hello&body=Dear%20Prof").is_some());

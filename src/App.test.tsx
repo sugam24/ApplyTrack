@@ -493,3 +493,27 @@ it("says which field is missing when the browser blocks a save", async () => {
   fireEvent.invalid(company);
   expect(within(dialog("Add job")).getByRole("alert").textContent).toContain("Company");
 });
+
+it("trashes several jobs at once and one Undo brings all of them back", async () => {
+  render(<App />);
+  jobs();
+  for (const r of ["Alpha role", "Beta role"]) { await addJob("Bulk Co " + r[0], r); await closed("Add job"); }
+  fireEvent.click(screen.getByRole("checkbox", { name: /Select all/i }));
+  fireEvent.click(within(screen.getByRole("region", { name: "Selected jobs" })).getByRole("button", { name: "Move to trash" }));
+  await waitFor(() => expect(screen.queryByText("Alpha role")).toBeNull());
+  expect(screen.queryByText("Beta role")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  await waitFor(() => expect(screen.getByText("Alpha role")).toBeTruthy());
+  expect(screen.getByText("Beta role")).toBeTruthy();
+});
+
+it("opens the empty form again after Save and add another", async () => {
+  render(<App />);
+  jobs();
+  fireEvent.click(screen.getByRole("button", { name: "Add job" }));
+  fill("Company", "First Co", dialog("Add job"));
+  fill("Role", "First role", dialog("Add job"));
+  fireEvent.click(within(dialog("Add job")).getByText("Save and add another"));
+  await waitFor(() => expect((within(dialog("Add job")).getByLabelText("Company") as HTMLInputElement).value).toBe(""));
+  expect(screen.getByText("First role")).toBeTruthy();
+});

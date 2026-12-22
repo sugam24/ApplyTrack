@@ -8,7 +8,8 @@ import { KeywordSearch, matchKeywords, noKeywords, type Keywords } from "../ui/f
 import { accept, checkFile, encode } from "./Vault";
 import { LinkPicker } from "./Academics";
 import { academicTag } from "./status";
-import { blankPaper, citeLine, paperText, reviewFields, statusNames, type Paper } from "./papers";
+import { blankPaper, citeLine, paperText, reviewFields, statusNames, type Paper, paperLink } from "./papers";
+import { utcDay } from "./status";
 
 /** Opens the paper form from anywhere on the page. */
 export function usePaperForm() {
@@ -205,7 +206,7 @@ export function PaperForm({ paper, onClose }: { paper: Paper | null; onClose: ()
       authors: text("authors").trim(),
       year,
       venue: text("venue").trim(),
-      link: text("link").trim(),
+      link: paperLink(text("link")),
       status,
       rating,
       records,
@@ -250,7 +251,14 @@ export function PaperForm({ paper, onClose }: { paper: Paper | null; onClose: ()
                 )}
                 <label className="button">
                   <Upload /> {doc || file ? "Choose another file" : "Choose a file"}
-                  <input type="file" aria-label="Paper file" accept={accept} onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)} />
+                  <input type="file" aria-label="Paper file" accept={accept} onChange={(e) => {
+                    const chosen = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
+                    if (!chosen) return;
+                    const bad = checkFile(chosen);
+                    report(bad);
+                    if (!bad) setFile(chosen);
+                  }} />
                 </label>
               </div>
               {file && <small className="muted">Saves {file.name} with this review</small>}
@@ -278,7 +286,7 @@ export function PaperForm({ paper, onClose }: { paper: Paper | null; onClose: ()
               </Field>
             ))}
           </div>
-          {paper.updated && <p className="muted small">Last changed {niceDate(paper.updated.slice(0, 10))}</p>}
+          {paper.updated && <p className="muted small">Last changed {niceDate(utcDay(paper.updated))}</p>}
           {problem && <p role="alert" className="callout warn">{problem}</p>}
           <footer className="formfoot">
             {paper.id && (

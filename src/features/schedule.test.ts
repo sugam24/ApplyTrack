@@ -230,3 +230,12 @@ it("saves current zone names that Ubuntu's tzdata ships", () => {
     "2027-01-12T04:30:00Z",
   );
 });
+
+it("folds calendar lines at 75 bytes without breaking a character", () => {
+  const title = "नमस्ते 😀 ".repeat(30).trim();
+  const plan = putTask(initial, { id: "t1", kind: "Task", title, due: "2027-01-12", zone: "Asia/Kathmandu", target: "" });
+  const out = calendar(schedule(plan, [], [], now), new Map(), now);
+  for (const line of out.split("\r\n")) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+  expect(out).not.toContain("\ufffd");
+  expect(out.replace(/\r\n /g, "")).toContain(title);
+});

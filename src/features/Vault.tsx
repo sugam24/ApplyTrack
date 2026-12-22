@@ -11,8 +11,8 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type { Track, TrackView } from "./status";
-import { Modal, Select, opts } from "../ui/controls";
+import { utcDay, type Track, type TrackView } from "./status";
+import { Modal, Select, niceDate, opts } from "../ui/controls";
 
 export type Targets = Map<string, string>;
 export type Doc = {
@@ -313,7 +313,7 @@ export default function Vault(props: Props) {
                           {d.filename}
                         </button>
                         <small>
-                          {d.category} · {size(d.size)} · added {d.created.slice(0, 10)}
+                          {d.category} · {size(d.size)} · added {niceDate(utcDay(d.created))}
                         </small>
                       </div>
                     </header>
@@ -346,12 +346,12 @@ export default function Vault(props: Props) {
                         disabled={busy}
                         aria-label={"Remove " + d.filename}
                         title="Remove"
-                        onClick={() => confirmRemove(d.digest)}
+                        onClick={() => confirmRemove(t + d.digest)}
                       >
                         <Trash2 />
                       </button>
                     </footer>
-                    {removing === d.digest && (
+                    {removing === t + d.digest && (
                       <p role="alert" className="callout warn">
                         Remove “{d.filename}” from ApplyTrack? The file moves to your desktop Trash, so you can still get it back.
                         <span className="inline">

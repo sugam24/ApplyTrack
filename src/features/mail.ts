@@ -107,15 +107,27 @@ export function fill(text: string, values: Record<string, string>) {
   return text.replace(TOKEN, (whole, key: string) => (values[key]?.trim() ? values[key].trim() : whole));
 }
 
-const TITLES = /^(prof(essor)?|dr|mr|mrs|ms|mx|sir|herr|frau|univ\.?-?prof)\.?$/i;
-/** "Prof. Dr. Jane Q. Doe" → Jane, Doe. Titles are dropped. */
+const TITLES = /^(prof(essor)?|dr|mr|mrs|ms|mx|sir|herr|frau|univ\.?-?prof|apl|pd|priv\.?-?doz|dr\.?-?ing|dipl\.?-?(ing|inf|math|phys))\.?$/i;
+/** Parts of a degree that need their full stop, so "Phil" stays a name: Dr. rer. nat., Dr. med. */
+const DEGREES = /^((rer|nat|med|phil|habil|jur|oec|pol|agr|h\.?c|techn)\.|habil)$/i;
+const AFTER = /^(ph\.?d|m\.?d|[mb]\.?sc|d\.?sc|d\.?phil|mba|jr|sr|ii|iii|iv)\.?$/i;
+/** Small words that belong to the last name when written in small letters: Anna von der Heide. */
+const PARTICLES = /^(von|van|der|den|de|del|della|di|da|dos|du|la|le|ten|ter|zu|zur|vom|bin|ibn|al|el|af)$/;
+/** "Prof. Dr. Jane Q. Doe, PhD" → Jane, Doe. "Doe, Jane" too. Titles and degrees are dropped. */
 export function nameParts(full: string) {
-  const words = full
+  const groups = full
     .replace(/\(.*?\)/g, " ")
-    .split(/[\s,]+/)
-    .filter((w) => w && !TITLES.test(w.replace(/\.$/, "")) && !TITLES.test(w));
-  if (!words.length) return { first: "", last: "", full: "" };
-  return { first: words[0], last: words.length > 1 ? words[words.length - 1] : "", full: words.join(" ") };
+    .split(",")
+    .map((g) => g.split(/\s+/).filter((w) => w && !TITLES.test(w) && !DEGREES.test(w)))
+    .map((g) => g.filter((w, i) => !(AFTER.test(w) && (i > 0 || g.length === 1))))
+    .filter((g) => g.length);
+  if (!groups.length) return { first: "", last: "", full: "" };
+  const [one, two] = groups;
+  // "Doe, Jane": a last name alone before the comma. Otherwise what follows it is a place or a role.
+  const words = two && (one.length === 1 || PARTICLES.test(one[0])) ? [...two, ...one] : one;
+  const small = words.findIndex((w, i) => i > 0 && i < words.length - 1 && PARTICLES.test(w));
+  const last = words.length > 1 ? (small > 0 ? words.slice(small).join(" ") : words[words.length - 1]) : "";
+  return { first: words[0], last, full: words.join(" ") };
 }
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;

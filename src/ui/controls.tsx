@@ -9,6 +9,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { Temporal } from "@js-temporal/polyfill";
@@ -23,6 +24,35 @@ import {
   Search,
   X,
 } from "lucide-react";
+
+/* ---------- open windows ---------- */
+
+/* Every open window, newest last. Messages and shortcuts go to the one on top:
+   its place in the page says nothing about which window opened last. */
+let windows: HTMLElement[] = [];
+const watchers = new Set<() => void>();
+const announce = () => [...watchers].forEach((f) => f());
+export const topWindow = (): HTMLElement | null => windows.at(-1) ?? null;
+/** Registers an open window; call the result when it closes. */
+export function windowOpened(el: HTMLElement) {
+  windows = [...windows.filter((w) => w !== el), el];
+  announce();
+  return () => {
+    windows = windows.filter((w) => w !== el);
+    announce();
+  };
+}
+/** The window on top right now, or null when none is open. */
+export function useTopWindow() {
+  return useSyncExternalStore(
+    (f) => {
+      watchers.add(f);
+      return () => watchers.delete(f);
+    },
+    topWindow,
+    () => null,
+  );
+}
 
 /* ---------- popover placement ---------- */
 
@@ -193,15 +223,18 @@ export function Select({
       list.current
         ?.querySelector<HTMLElement>(`[data-index="${next}"]`)
         ?.scrollIntoView?.({ block: "nearest" });
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" || (e.key === " " && !search)) {
       e.preventDefault();
       if (shown[active]) choose(shown[active]);
     } else if (e.key === "Tab") close();
     else if (!search && e.key.length === 1) {
-      const i = shown.findIndex((o) =>
-        o.label.toLowerCase().startsWith(e.key.toLowerCase()),
-      );
-      if (i >= 0) setActive(i);
+      // The same letter again moves on to the next option that starts with it.
+      const at = shown.map((_, n) => (active + 1 + n) % shown.length);
+      const i = at.find((n) => shown[n].label.toLowerCase().startsWith(e.key.toLowerCase()));
+      if (i !== undefined) {
+        setActive(i);
+        list.current?.querySelector<HTMLElement>(`[data-index="${i}"]`)?.scrollIntoView?.({ block: "nearest" });
+      }
     }
   }
   let lastGroup: string | undefined;
@@ -331,6 +364,11 @@ export function Menu({
           e.stopPropagation();
           setOpen(!open);
         }}
+        onKeyDown={(e) => {
+          if (!open || e.key !== "ArrowDown") return;
+          e.preventDefault();
+          pop.current?.querySelector("button")?.focus();
+        }}
       >
         {icon ?? <MoreHorizontal />}
         {text}
@@ -340,6 +378,13 @@ export function Menu({
           ref={pop}
           role="menu"
           className="popover menu"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const list = [...e.currentTarget.querySelectorAll("button")];
+            const at = list.indexOf(document.activeElement as HTMLButtonElement);
+            list[(at + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length]?.focus();
+          }}
           style={
             place
               ? { top: place.top, bottom: place.bottom, maxHeight: place.maxHeight, overflowY: "auto", left: Math.max(8, Math.min(place.end, window.innerWidth - 8) - place.width), width: place.width }
@@ -491,23 +536,25 @@ export function niceDate(v: string, weekday = false) {
     ...(weekday ? { weekday: "short" } : {}),
   });
 }
-/** Reads what someone typed: 2026-12-20, 20 Dec 2026, Dec 20 2026, 20/12/2026. */
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const FULL = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** Reads what someone typed: 2026-12-20, 20 Dec 2026, Dec 20 2026, 20/12/2026.
+    Anything else, a date without its year included, is null: never a guess. */
 export function parseDate(text: string) {
-  const t = text.trim();
+  const t = text.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/, "$1");
   if (!t) return "";
-  if (valid(t)) return t;
-  const dmy = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/.exec(t);
-  if (dmy) {
-    const v = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-    return valid(v) ? v : null;
+  let y = "", m = 0, d = "";
+  let x: RegExpExecArray | null;
+  if ((x = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(t))) [y, m, d] = [x[1], Number(x[2]), x[3]];
+  else if ((x = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(t))) [y, m, d] = [x[3], Number(x[2]), x[1]];
+  else {
+    const month = (w: string) => (w === "sept" ? 9 : (w.length === 3 ? MONTHS.indexOf(w) : FULL.indexOf(w)) + 1);
+    if ((x = /^(\d{1,2})[\s-]*([a-z]+)[.,]?[\s-]*(\d{4})$/.exec(t))) [y, m, d] = [x[3], month(x[2]), x[1]];
+    else if ((x = /^([a-z]+)\.?\s*(\d{1,2})(?:,\s*|\s+)(\d{4})$/.exec(t))) [y, m, d] = [x[3], month(x[1]), x[2]];
+    else return null;
   }
-  const ms = Date.parse(t.replace(/(\d)(st|nd|rd|th)\b/, "$1") + " 12:00");
-  if (Number.isFinite(ms)) {
-    const d = new Date(ms);
-    const v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    return valid(v) ? v : null;
-  }
-  return null;
+  const v = `${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`;
+  return Number(y) >= 1900 && Number(y) < 2200 && valid(v) ? v : null;
 }
 const months = Array.from({ length: 12 }, (_, i) =>
   Temporal.PlainDate.from({ year: 2026, month: i + 1, day: 1 }).toLocaleString("en", {
@@ -675,59 +722,77 @@ export function DateField({
   const pop = useRef<HTMLDivElement>(null);
   const place = usePlace(wrap, open, 290);
   useDismiss([wrap, pop], open, () => setOpen(false));
-  const [bad, setBad] = useState(false);
+  const [bad, setBad] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  // Text that is not a date stays where it was typed, and the form cannot be saved around it.
+  useEffect(() => input.current?.setCustomValidity(bad), [bad]);
+  useEffect(() => {
+    if (document.activeElement === input.current) return;
+    setBad("");
+    setText(null);
+  }, [value]);
   function set(v: string) {
-    setBad(false);
+    setBad("");
     setText(null);
     if (!onChange) setInner(v);
-    onChange?.(v);
+    if (v !== current) onChange?.(v);
   }
+  const trouble = (v: string | null) =>
+    v === null
+      ? `${label ? label + ": write" : "Write"} a full date, like 20 Dec 2026.`
+      : v && min && v < min
+        ? `${label ? label + ": choose" : "Choose"} ${niceDate(min)} or later.`
+        : "";
+  /** True when the typed text was taken (or left as it was). */
   function commit(t: string) {
     const v = parseDate(t);
-    if (v === null) {
-      setBad(true);
+    const wrong = trouble(v);
+    if (wrong) {
+      setText(t);
+      setBad(wrong);
       return;
     }
-    set(v);
+    set(v === "" && !clearable ? current : v!);
   }
   return (
+    <>
     <div className={"datefield" + (bad ? " invalid" : "")} ref={wrap}>
       <CalendarDays className="lead" aria-hidden />
       <input
+        ref={input}
         aria-label={label}
-        aria-invalid={bad || undefined}
+        aria-invalid={!!bad || undefined}
         disabled={disabled}
         required={required}
         placeholder={placeholder}
         value={text ?? niceDate(current)}
-        onFocus={() => setText(current)}
+        onFocus={() => setText(text ?? current)}
         onChange={(e) => {
           setText(e.target.value);
+          setBad("");
           const v = parseDate(e.target.value);
-          if (v !== null && (v === "" || valid(v))) {
-            setBad(false);
-            if (!onChange) setInner(v);
-            onChange?.(v);
-          }
+          // "2026-1-1" may be the start of "2026-1-15", so it waits until the field is left.
+          if (trouble(v) || (v === "" && !clearable) || /^\d{4}\D\d{1,2}\D\d$/.test(e.target.value.trim())) return;
+          if (!onChange) setInner(v!);
+          onChange?.(v!);
         }}
         onBlur={(e) => {
           if (text !== null) commit(e.target.value);
-          setText(null);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && text !== null) {
+          if (e.key === "Enter" && !e.ctrlKey && text !== null) {
             e.preventDefault();
             commit(text);
           }
           if (e.key === "ArrowDown") setOpen(true);
         }}
       />
-      {clearable && current && !disabled && (
+      {((clearable && current) || bad) && !disabled && (
         <button
           type="button"
           className="icon ghost"
           aria-label={"Clear " + (label ?? "date")}
-          onClick={() => set("")}
+          onClick={() => set(clearable ? "" : current)}
         >
           <X />
         </button>
@@ -757,7 +822,7 @@ export function DateField({
             }}
           />
           <footer>
-            <button type="button" onClick={() => { set(todayIso()); setOpen(false); }}>
+            <button type="button" disabled={!!min && todayIso() < min} onClick={() => { set(todayIso()); setOpen(false); }}>
               Today
             </button>
             {clearable && (
@@ -769,6 +834,8 @@ export function DateField({
         </div>
       )}
     </div>
+    {bad && <small role="alert" className="fhint bad">{bad}</small>}
+    </>
   );
 }
 
@@ -794,6 +861,14 @@ export function TimeField({
   const pop = useRef<HTMLDivElement>(null);
   const place = usePlace(wrap, open, 140);
   useDismiss([wrap, pop], open, () => setOpen(false));
+  const input = useRef<HTMLInputElement>(null);
+  const [bad, setBad] = useState("");
+  useEffect(() => input.current?.setCustomValidity(bad), [bad]);
+  const pick = (v: string) => {
+    setBad("");
+    setText(null);
+    onChange(v);
+  };
   useEffect(() => {
     if (open)
       requestAnimationFrame(() =>
@@ -812,23 +887,31 @@ export function TimeField({
     return String(h).padStart(2, "0") + ":" + String(min).padStart(2, "0");
   };
   return (
-    <div className="datefield time" ref={wrap}>
+    <>
+    <div className={"datefield time" + (bad ? " invalid" : "")} ref={wrap}>
       <Clock className="lead" aria-hidden />
       <input
+        ref={input}
+        aria-invalid={!!bad || undefined}
         aria-label={label}
         required={required}
         placeholder="No time"
         value={text ?? value}
-        onFocus={() => setText(value)}
+        onFocus={() => setText(text ?? value)}
         onChange={(e) => {
           setText(e.target.value);
+          setBad("");
           const v = e.target.value.trim() ? parse(e.target.value) : "";
           if (v !== null) onChange(v);
         }}
-        onBlur={() => setText(null)}
+        onBlur={(e) => {
+          const t = e.target.value.trim();
+          if (t && parse(t) === null) setBad(`${label ?? "This time"}: write a time like 14:30 or 2:30 pm.`);
+          else setText(null);
+        }}
       />
-      {value && (
-        <button type="button" className="icon ghost" aria-label={"Clear " + (label ?? "time")} onClick={() => onChange("")}>
+      {(value || bad) && (
+        <button type="button" className="icon ghost" aria-label={"Clear " + (label ?? "time")} onClick={() => pick("")}>
           <X />
         </button>
       )}
@@ -852,7 +935,7 @@ export function TimeField({
               data-time={t}
               key={t}
               onClick={() => {
-                onChange(t);
+                pick(t);
                 setOpen(false);
               }}
             >
@@ -862,6 +945,8 @@ export function TimeField({
         </div>
       )}
     </div>
+    {bad && <small role="alert" className="fhint bad">{bad}</small>}
+    </>
   );
 }
 
@@ -930,6 +1015,7 @@ export function Modal({
   busy,
   footer,
   className,
+  formKey,
 }: {
   open: boolean;
   onClose: () => void;
@@ -941,6 +1027,8 @@ export function Modal({
   busy?: boolean;
   footer?: ReactNode;
   className?: string;
+  /** Changes when the window moves on to a new, untouched form (the next person, another job). */
+  formKey?: string | number;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   /* A form is "changed" when what it shows differs from how it looked before the first
@@ -1004,14 +1092,8 @@ export function Modal({
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
-      before.current = null;
-      interacted.current = false;
       ask(false);
       setProblem("");
-      // Remember how the form looked once it has filled in its defaults.
-      window.setTimeout(() => {
-        if (!interacted.current) before.current = shown();
-      }, 60);
       d.showModal();
       // The browser puts focus on the first button, which is Close: a ring on the X looks like a mistake.
       // Start in the first field instead, or on the window itself when there is nothing to type in.
@@ -1026,6 +1108,18 @@ export function Modal({
     }
     if (!open && d.open) d.close();
   }, [open]);
+  useEffect(() => {
+    if (open && ref.current) return windowOpened(ref.current);
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    before.current = null;
+    interacted.current = false;
+    const t = window.setTimeout(() => {
+      if (!interacted.current) before.current = shown();
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [open, formKey]);
   return (
     <dialog
       ref={ref}
@@ -1040,6 +1134,12 @@ export function Modal({
         if (asking) ask(false);
         else attemptClose();
       }}
+      onClose={(e) => {
+        // The browser closed the window by itself: put it back, then ask as usual.
+        if (e.target !== e.currentTarget || !open || e.currentTarget.open) return;
+        e.currentTarget.showModal();
+        attemptClose();
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) attemptClose();
       }}
@@ -1051,6 +1151,11 @@ export function Modal({
         // so say which field is missing and bring it into view.
         const el = e.target as HTMLInputElement;
         if (problem && problem.startsWith("Fill in")) return;
+        if (el.validity?.customError) {
+          setProblem(el.validationMessage);
+          el.scrollIntoView?.({ block: "center" });
+          return;
+        }
         const name =
           el.closest(".field")?.querySelector(".flabel")?.textContent ||
           el.getAttribute("aria-label") ||
@@ -1152,7 +1257,7 @@ export function Field({
 }) {
   const Tag = group ? "div" : "label";
   return (
-    <Tag className={"field" + (wide ? " wide" : "")}>
+    <Tag className={"field" + (wide ? " wide" : "") + (group ? " group" : "")}>
       <span className="flabel">{label}</span>
       {children}
       {hint && <small className="fhint">{hint}</small>}

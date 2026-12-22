@@ -89,7 +89,6 @@ export default function CvLibrary() {
                     <input
                       type="file"
                       accept={accept}
-                      hidden
                       disabled={busy}
                       aria-label={"Replace " + cv.name}
                       onChange={(e) => {
@@ -196,8 +195,10 @@ function CvForm({ cv, onClose }: { cv: Cv | null; onClose: () => void }) {
   const [track, setTrack] = useState<Cv["track"]>("professional");
   const [problem, report] = useState("");
   const [seen, setSeen] = useState<Cv | null>(null);
+  const [picked, setPicked] = useState("");
   if (cv !== seen) {
     setSeen(cv);
+    setPicked("");
     setTrack(cv?.track ?? "professional");
     report("");
   }
@@ -242,8 +243,14 @@ function CvForm({ cv, onClose }: { cv: Cv | null; onClose: () => void }) {
               />
             </Field>
             {!cv.id && (
-              <Field label="File" hint="PDF, Word or ODT. You can also add it later with Replace." wide>
-                <input name="file" type="file" accept={accept} />
+              <Field label="File" group hint="PDF, Word or ODT. You can also add it later with Replace." wide>
+                <div className="inline">
+                  <label className="button">
+                    <Upload /> {picked ? "Choose another file" : "Choose a file"}
+                    <input name="file" type="file" aria-label="CV file" accept={accept} onChange={(e) => setPicked(e.currentTarget.files?.[0]?.name ?? "")} />
+                  </label>
+                  {picked && <span className="muted">{picked}</span>}
+                </div>
               </Field>
             )}
           </div>

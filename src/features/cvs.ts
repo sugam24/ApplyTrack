@@ -1,6 +1,7 @@
 /* Named general CVs ("Data engineering", "AI/ML", "Research"…) with every
    version ever uploaded. The newest version is the current one. */
 import type { Doc } from "./Vault";
+import { utcDay } from "./status";
 import { niceDate } from "../ui/controls";
 
 export type CvVersion = { digest: string; added: string };
@@ -25,11 +26,7 @@ export function daysSince(added: string, now = new Date()) {
 }
 
 /** The local calendar day of a "YYYY-MM-DD HH:MM:SS" UTC time. */
-export function localDay(added: string) {
-  const at = new Date(added.replace(" ", "T") + "Z");
-  if (!Number.isFinite(at.getTime())) return added.slice(0, 10);
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
-}
+export const localDay = utcDay;
 
 /** "today", "yesterday", "12 days ago", "3 months ago". */
 export function ago(added: string, now = new Date()) {
@@ -52,7 +49,7 @@ export function versionOf(lib: Library, digest: string) {
 
 export function versionLabel(lib: Library, digest: string) {
   const v = versionOf(lib, digest);
-  return v ? `${v.cv.name} · ${v.current ? "current, " : ""}added ${niceDate(v.version.added.slice(0, 10))}` : "";
+  return v ? `${v.cv.name} · ${v.current ? "current, " : ""}added ${niceDate(localDay(v.version.added))}` : "";
 }
 
 /** CVs that suit a track, with a current file, as choices for a picker. */

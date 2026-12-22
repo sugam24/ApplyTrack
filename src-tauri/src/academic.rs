@@ -71,40 +71,56 @@ pub struct Recommender {
     reminder: String,
 }
 
+/// Whether this computer knows an IANA time zone, such as "Europe/Berlin".
+pub fn zone_known(z: &str) -> bool {
+    zone_shaped(z) && std::path::Path::new("/usr/share/zoneinfo").join(z).is_file()
+}
+fn zone_shaped(z: &str) -> bool {
+    !z.is_empty() && !z.contains("..") && !z.starts_with('/') && z.chars().all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
+}
+
 /// A deadline: a date, or a date with a time and the IANA time zone it was
 /// given in, written "2026-12-15 23:59 America/New_York".
 pub fn when(value: &str) -> Result<()> {
+    if let Some(z) = when_shape(value)? {
+        if !zone_known(&z) {
+            return Err("Unknown time zone".into());
+        }
+    }
+    Ok(())
+}
+/// The same without asking whether this computer knows the zone: records already
+/// saved must open on any computer, whatever time zone data it has.
+fn when_shape(value: &str) -> Result<Option<String>> {
     let mut parts = value.split(' ');
     let (Some(day), time, zone, None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-        return Err("Invalid date".into());
+        return Err("Use valid dates, like 20 Dec 2026.".into());
     };
-    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")?;
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| "Use valid dates, like 20 Dec 2026.")?;
     match (time, zone) {
-        (None, None) => Ok(()),
+        (None, None) => Ok(None),
         (Some(t), Some(z)) => {
-            chrono::NaiveTime::parse_from_str(t, "%H:%M")?;
-            if z.is_empty()
-                || z.contains("..")
-                || z.starts_with('/')
-                || !z.chars().all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
-                || !std::path::Path::new("/usr/share/zoneinfo").join(z).is_file()
-            {
+            chrono::NaiveTime::parse_from_str(t, "%H:%M").map_err(|_| "Use valid times, like 14:30.")?;
+            if !zone_shaped(z) {
                 return Err("Unknown time zone".into());
             }
-            Ok(())
+            Ok(Some(z.to_owned()))
         }
-        _ => Err("Invalid deadline".into()),
+        _ => Err("Use valid deadlines: a date, or a date with a time and a time zone.".into()),
     }
 }
 
 fn date(value: &str) -> Result<()> {
     if !value.is_empty() {
-        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")?;
+        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| "Use valid dates, like 20 Dec 2026.")?;
     }
     Ok(())
 }
 
-fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
+/// Checks a record. Saving is strict; `saving: false` is for records already stored,
+/// where one missing link or an unknown zone must never keep the rest from opening.
+fn validate(record: &Record, kinds: &BTreeMap<String, String>, saving: bool) -> Result<()> {
+    const WEB: &str = "Use a web address that starts with http:// or https://";
     let spec = schema()
         .get(&record.kind)
         .ok_or("Unknown academic record")?;
@@ -122,28 +138,36 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
             universities += 1;
         }
     }
-    if universities > 1 || (record.kind == "PhD" && universities != 1) {
-        return Err("Select one university".into());
+    if universities > 1 || (saving && record.kind == "PhD" && universities != 1) {
+        return Err("Choose one university for this record.".into());
     }
     let b = &record.body;
     for (key, value) in &b.fields {
-        if !spec.fields.contains(key) || value.len() > 100000 {
+        if (saving && !spec.fields.contains(key)) || value.len() > 100000 {
             return Err("Invalid field".into());
         }
         if value.is_empty() {
             continue;
         }
         if key.ends_with("URL") || key == "Website" {
-            let url = tauri::Url::parse(value)?;
+            let url = tauri::Url::parse(value).map_err(|_| WEB)?;
             if !matches!(url.scheme(), "http" | "https")
                 || url.password().is_some()
                 || !url.username().is_empty()
             {
-                return Err("Invalid URL".into());
+                return Err(WEB.into());
             }
         }
         if key.ends_with("deadline") || matches!(key.as_str(), "Deadline" | "Apply by" | "Contact by") {
-            when(value)?
+            if saving {
+                when(value)?
+            } else {
+                when_shape(value)?;
+            }
+        } else if key == "Time zone" {
+            if saving && !zone_known(value) {
+                return Err("Unknown time zone".into());
+            }
         } else if matches!(
             key.as_str(),
             "Next follow-up" | "Opening date" | "Submitted on" | "Expected result"
@@ -152,20 +176,20 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
         }
     }
     if b.resources.len() > 500 {
-        return Err("Too many notes and links".into());
+        return Err("Too many notes and links: 500 at most.".into());
     }
     for r in &b.resources {
         if r.title.trim().is_empty() || r.title.len() > 250 || r.value.len() > 200000 {
-            return Err("Each note or link needs a title".into());
+            return Err("Each note or link needs a title of at most 250 characters.".into());
         }
         match r.kind.as_str() {
             "Link" => {
-                let url = tauri::Url::parse(r.value.trim())?;
+                let url = tauri::Url::parse(r.value.trim()).map_err(|_| WEB)?;
                 if !matches!(url.scheme(), "http" | "https")
                     || url.password().is_some()
                     || !url.username().is_empty()
                 {
-                    return Err("Links must start with http:// or https://".into());
+                    return Err(WEB.into());
                 }
             }
             "Note" | "SOP" => {}
@@ -173,11 +197,10 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
         }
     }
     if b.checklist.iter().any(|i| i.text.trim().is_empty()) {
-        return Err("Empty checklist item".into());
+        return Err("Give every checklist item a text, or remove it.".into());
     }
     for row in &b.contacts {
         if record.kind != "Professor"
-            || row.date.is_empty()
             || !matches!(
                 row.direction.as_str(),
                 "Sent" | "Reply" | "Meeting" | "Bounce" | "Vacation reply"
@@ -185,11 +208,14 @@ fn validate(record: &Record, kinds: &BTreeMap<String, String>) -> Result<()> {
         {
             return Err("Invalid contact".into());
         }
+        if row.date.is_empty() {
+            return Err("Choose a date for every email or meeting.".into());
+        }
         date(&row.date)?;
     }
     for row in &b.recommenders {
         if record.kind != "PhD" || row.name.trim().is_empty() {
-            return Err("Invalid recommender".into());
+            return Err("Give every recommender a name.".into());
         }
         for d in [&row.invited, &row.submitted, &row.received, &row.reminder] {
             date(d)?
@@ -235,7 +261,7 @@ pub fn list(db: &Connection) -> Result<Vec<Record>> {
         .map(|a| (a.id.clone(), a.kind.clone()))
         .collect();
     for entry in &entries {
-        validate(entry, &kinds)?;
+        validate(entry, &kinds, false)?;
     }
     Ok(entries)
 }
@@ -245,7 +271,7 @@ pub fn save(tx: &Connection, record: Record) -> Result<()> {
     let kinds = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
-    validate(&record, &kinds)?;
+    validate(&record, &kinds, true)?;
     if kinds.get(&record.id).is_some_and(|k| *k != record.kind) {
         return Err("Cannot change record type".into());
     }

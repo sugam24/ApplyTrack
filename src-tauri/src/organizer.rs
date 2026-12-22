@@ -79,7 +79,9 @@ pub struct Task {
 }
 
 impl Plan {
-    fn validate(&self) -> Result<()> {
+    /// `saving: false` is for a plan already stored: a zone this computer does not
+    /// know must not keep the records from opening.
+    fn validate(&self, saving: bool) -> Result<()> {
         let mut ids = BTreeSet::new();
         for task in &self.tasks {
             uuid::Uuid::parse_str(&task.id)?;
@@ -102,11 +104,9 @@ impl Plan {
                         .zone
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || "/_-+".contains(c))
-                    || !std::path::Path::new("/usr/share/zoneinfo")
-                        .join(task.zone.trim_start_matches('/'))
-                        .is_file()
+                    || (saving && !crate::academic::zone_known(&task.zone))
                 {
-                    return Err("Invalid zone".into());
+                    return Err("Unknown time zone".into());
                 }
                 chrono::DateTime::parse_from_rfc3339(&task.due)?;
             }
@@ -197,7 +197,7 @@ impl Plan {
         self.enabled = enabled;
     }
     pub fn save(&self, db: &Connection) -> Result<()> {
-        self.validate()?;
+        self.validate(true)?;
         db.execute(
             "INSERT OR REPLACE INTO planner VALUES(1,?)",
             [serde_json::to_string(self)?],
@@ -214,7 +214,7 @@ pub fn plan(db: &Connection) -> Result<Plan> {
         Some(body) => serde_json::from_str(&body)?,
         None => Plan::default(),
     };
-    result.validate()?;
+    result.validate(false)?;
     Ok(result)
 }
 
@@ -596,15 +596,15 @@ mod tests {
             place: String::new(),
             minutes: 45,
         });
-        assert!(plan.validate().is_ok());
+        assert!(plan.validate(true).is_ok());
         plan.tasks[0].minutes = 24 * 60 + 1;
-        assert!(plan.validate().is_err());
+        assert!(plan.validate(true).is_err());
         plan.tasks[0].minutes = 45;
         plan.tasks[0].zone = "Invalid/Zone".into();
-        assert!(plan.validate().is_err());
+        assert!(plan.validate(true).is_err());
         plan.tasks[0].zone = "UTC".into();
         plan.tasks[0].due = "2027-03-01T10:00:00".into();
-        assert!(plan.validate().is_err());
+        assert!(plan.validate(true).is_err());
     }
 
     fn task(title: &str) -> Task {

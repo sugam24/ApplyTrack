@@ -1,15 +1,18 @@
 /* "Write email": pick a template, check the filled-in email, open it in Gmail
    or the mail app, then say whether it was sent. Several people are written
    to one at a time, never in one mass email. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Copy, FolderOpen, Mail, Send } from "lucide-react";
-import { choices as cvChoices, versionLabel } from "./cvs";
+import { choices as cvChoices, localDay, versionLabel } from "./cvs";
 import { useApp } from "../app/context";
-import { DateField, Field, Modal, Select, todayIso } from "../ui/controls";
+import { DateField, Field, Modal, Select, niceDate, todayIso } from "../ui/controls";
 import { shift } from "./schedule";
 import { statusOptions } from "../app/context";
 import { Marked } from "./Templates";
+import { LocalTime } from "../ui/localtime";
+import { placeOfJob, placeOfRecord } from "./places";
+import { blank } from "./Planner";
 import { fill, linkFor, nextStatus, recipientOf, unfilled, valuesFor, type Template } from "./mail";
 import type { Job } from "./jobs";
 import type { Academic } from "./Academics";
@@ -51,7 +54,7 @@ export default function Compose({ ids, onClose }: { ids: string[]; onClose: () =
     ? "Write email"
     : "Write email · " + ("company" in record ? record.company : record.name) + (ids.length > 1 ? ` (${at + 1} of ${ids.length})` : "");
   return (
-    <Modal open={ids.length > 0} onClose={onClose} busy={app.busy} wide title={title} label="Write email">
+    <Modal open={ids.length > 0} onClose={onClose} busy={app.busy} wide title={title} label="Write email" formKey={at}>
       {record && (
         <Writer
           key={record.id + ":" + at}
@@ -118,7 +121,7 @@ function Writer({
     ...app.docs
       .filter((d) => d.category === "CV" && !mineCvs.some((c) => c.digest === d.digest))
       .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""))
-      .map((d) => ({ value: d.digest, label: versionLabel(app.cvs, d.digest) || d.filename, hint: versionLabel(app.cvs, d.digest) ? d.filename : "added " + d.created.slice(0, 10) })),
+      .map((d) => ({ value: d.digest, label: versionLabel(app.cvs, d.digest) || d.filename, hint: versionLabel(app.cvs, d.digest) ? d.filename : "added " + niceDate(localDay(d.created)) })),
   ];
   const usual = (cat: string) => {
     const lib = app.cvs.cvs.find((c) => c.id === app.cvs.defaults[cat]);
@@ -131,10 +134,22 @@ function Writer({
   useEffect(() => {
     if (!templates.some((t) => t.id === templateId)) setTemplateId(templates[0]?.id ?? "");
   }, [category]);
+  // Choosing another template replaces the email. If it was edited, that text is kept to bring back.
+  const filled = useRef({ subject: "", body: "", template: "", category: "" });
+  const bringing = useRef(false);
+  const [kept, keep] = useState<typeof filled.current | null>(null);
   useEffect(() => {
+    if (bringing.current) {
+      bringing.current = false;
+      return;
+    }
     if (!template) return;
-    setSubject(fill(template.subject, values));
-    setBody(fill(template.body, values));
+    if ((subject.trim() || body.trim()) && (subject !== filled.current.subject || body !== filled.current.body))
+      keep({ ...filled.current, subject, body });
+    const now = { subject: fill(template.subject, values), body: fill(template.body, values), template: template.id, category };
+    filled.current = now;
+    setSubject(now.subject);
+    setBody(now.body);
     setFills({});
     setFollow(template.follow_up ? shift(todayIso(), template.follow_up) : "");
   }, [templateId]);
@@ -198,6 +213,8 @@ function Writer({
       onSent();
     }
   }
+  const name = isJob ? record.company : record.name;
+  const place = isJob ? placeOfJob(record) : placeOfRecord(record, new Map(app.academics.map((a) => [a.id, a])));
   if (step === "ask")
     return (
       <form
@@ -232,13 +249,8 @@ function Writer({
           <button type="button" onClick={() => setStep("write")}>
             Back to the email
           </button>
-          {many && !last && (
-            <button type="button" onClick={onSkip}>
-              Not sent, next person
-            </button>
-          )}
           <button type="button" onClick={many ? onSkip : onClose}>
-            Not sent
+            {many && !last ? "Not sent, next person" : "Not sent"}
           </button>
           <button className="primary" disabled={app.busy}>
             <Send /> Yes, I sent it
@@ -254,6 +266,10 @@ function Writer({
         void open("gmail");
       }}
     >
+      <LocalTime
+        place={place}
+        remind={(date, time) => app.schedule(blank(date, time, { target: record.id, title: "Email " + name }))}
+      />
       {!categories.length ? (
         <p className="callout">
           No {track} templates yet. Add some on the Templates page, or write this email by hand below.{" "}
@@ -282,6 +298,26 @@ function Writer({
             />
           </Field>
         </div>
+      )}
+      {kept && (
+        <p className="callout">
+          <span>Your edited message was replaced by this template. </span>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              if (kept.template !== templateId) bringing.current = true;
+              filled.current = { ...kept, subject: "", body: "" };
+              setCategory(kept.category || category);
+              setTemplateId(kept.template);
+              setSubject(kept.subject);
+              setBody(kept.body);
+              keep(null);
+            }}
+          >
+            Bring it back
+          </button>
+        </p>
       )}
       <div className="grid">
         <Field label="To" wide hint={to ? undefined : "No email address on this record yet. Type one, or leave it empty and add it in the email window."}>

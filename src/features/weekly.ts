@@ -26,7 +26,7 @@ export type Summary = {
 const plus = (d: string, n: number) => {
   const t = new Date(d + "T12:00:00");
   t.setDate(t.getDate() + n);
-  return t.toISOString().slice(0, 10);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 };
 export const shiftDay = plus;
 
@@ -88,7 +88,7 @@ export function summary(
   const isFollow = (e: Event) => e.kind === "Follow-up" || (e.kind === "Task" && !!e.target && e.title.startsWith("Follow up · "));
   const due: Item[] = open
     .filter((e) => !isFollow(e) && ahead(e.date))
-    .flatMap((e) => (e.target && byId.has(e.target) ? item(e.target, e.date, short(e.title, e.target)) : [{ target: e.target, date: e.date, what: e.title, label: e.title, tag: "", track: "professional" as const }]));
+    .flatMap((e) => (e.target && byId.has(e.target) ? item(e.target, e.date, short(e.title, e.target)) : [{ target: e.target, date: e.date, what: "", label: e.title, tag: "", track: "professional" as const }]));
 
   const follow: Item[] = open.filter((e) => isFollow(e) && e.date <= to).flatMap((e) =>
     item(e.target, e.date, e.title.startsWith("Follow up") ? (e.date < at ? "Follow-up overdue" : "Follow-up planned") : short(e.title, e.target) + (e.date < at ? " · overdue" : "")),
@@ -121,7 +121,7 @@ export function headline(s: Summary) {
 /** The summary as plain text, for a file. */
 export function asText(s: Summary, nice: (d: string) => string) {
   const part = (title: string, list: Item[], none: string) =>
-    [title, ...(list.length ? list.map((x) => `- ${nice(x.date)}  ${x.tag ? x.tag + " " : ""}${x.label} · ${x.what}`) : ["- " + none])].join("\n");
+    [title, ...(list.length ? list.map((x) => `- ${nice(x.date)}  ${x.tag ? x.tag + " " : ""}${x.label}${x.what && " · " + x.what}`) : ["- " + none])].join("\n");
   return [
     `ApplyTrack weekly summary, ${nice(s.from)} to ${nice(s.to)}`,
     "",

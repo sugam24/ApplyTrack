@@ -33,7 +33,7 @@ pub struct Fetched {
     pub text: String,
 }
 
-const UA: &str = "ApplyTrack/1.9 (reads one public page on request)";
+const UA: &str = "ApplyTrack/1.10 (reads one public page on request)";
 const LIMIT: usize = 3_000_000;
 const BOARD_LIMIT: usize = 25_000_000;
 
@@ -434,9 +434,10 @@ fn after_label(text: &str, labels: &[&str]) -> Option<String> {
             }
         }
         for w in labels {
-            if let Some(rest) = low.strip_prefix(&format!("{w}:")) {
+            // Cut at the colon of the line itself: lowercasing can change its length.
+            if let Some((_, rest)) = l.split_once(':').filter(|(label, _)| label.to_lowercase() == **w) {
                 if !rest.trim().is_empty() {
-                    return Some(clip(&l[l.len() - rest.len()..], 300));
+                    return Some(clip(rest, 300));
                 }
             }
         }
@@ -1338,6 +1339,12 @@ mod tests {
     }
     fn read(url: &str, kind: &str) -> Result<Fetched> {
         read_with(url, kind, today(), &|u, _| fixture(u))
+    }
+    #[test]
+    fn labels_are_cut_at_the_colon_whatever_the_letters() {
+        assert_eq!(after_label("Location: İstanbul, Türkiye", &["location"]).as_deref(), Some("İstanbul, Türkiye"));
+        assert_eq!(after_label("LOCATION: ẞ Straße İ", &["location"]).as_deref(), Some("ẞ Straße İ"));
+        assert_eq!(after_label("Tuition fee:\nnone", &["tuition fee"]).as_deref(), Some("none"));
     }
     fn v<'a>(f: &'a Fetched, k: &str) -> &'a str {
         f.fields.get(k).map(|x| x.value.as_str()).unwrap_or("")

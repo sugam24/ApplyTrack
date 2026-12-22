@@ -1034,6 +1034,18 @@ impl Store {
                     "DELETE FROM history WHERE job=? AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND deleted=1)",
                     params![id, id],
                 )?;
+                // A program always has a university, so one that is still used stays.
+                let used: Option<(String, i64)> = tx
+                    .query_row(
+                        "SELECT min(p.name),count(*) FROM academic_links l JOIN academics u ON u.id=l.target JOIN academics p ON p.id=l.source WHERE l.target=? AND u.kind='University' AND p.kind='PhD'",
+                        [&id],
+                        |r| Ok((r.get::<_, Option<String>>(0)?.unwrap_or_default(), r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((name, n)) = used.filter(|(_, n)| *n > 0) {
+                    let more = if n > 1 { format!(" and {} more", n - 1) } else { String::new() };
+                    return Err(format!("This university is still used by “{name}”{more}. Give the program another university or delete it first.").into());
+                }
                 let mut removed = tx.execute("DELETE FROM jobs WHERE id=? AND deleted=1", [&id])?
                     + tx.execute("DELETE FROM academics WHERE id=? AND archived=1", [&id])?;
                 if drops::present(&tx)? {
@@ -1319,11 +1331,21 @@ impl Store {
         let path = self
             .dir
             .join(format!("daily-{}.db", chrono::Local::now().date_naive()));
-        let count: i64 = self.db.query_row(
-            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM academics)+(SELECT count(*) FROM planner)+(SELECT count(*) FROM documents)+(SELECT count(*) FROM privacy_rules)",
-            [],
-            |r| r.get(0),
-        )?;
+        // Anything you typed or saved is worth a copy, not only jobs and applications.
+        let mut count = 0;
+        for table in [
+            "jobs", "academics", "planner", "documents", "privacy_rules", "cv_drops", "templates", "template_categories",
+            "emails", "saved_links", "cvs", "watches", "papers", "letters",
+        ] {
+            let there: bool = self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+                [table],
+                |r| r.get(0),
+            )?;
+            if there {
+                count += self.db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0))?;
+            }
+        }
         if count > 0 && !path.try_exists()? {
             snapshot(&self.db, &path, &self.key)?;
             prune(&self.dir);
@@ -1794,7 +1816,7 @@ fn dispatch(
             if !matches!(other, Action::Load) {
                 store.change(other).map_err(|err| {
                     let text = err.to_string();
-                    const PLAIN: [&str; 35] = ["Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack", "Give the company", "Use a web address", "Check the link again", "Too many keywords", "Role not found", "Change not found", "Company not found", "Give the paper", "Choose a reading", "Write the year", "Authors, venue", "Each review", "Paper not found", "Missing record", "Write a word limit", "Letter text", "This record already", "Letter not found", "That letter", "Weekly "];
+                    const PLAIN: [&str; 46] = ["This university", "Use valid", "Each note", "Task not found", "Template not found", "Saved link not found", "Only records in the trash", "Email is too long", "Letter ", "Missing drop", "Write ", "Document ", "Choose ", "Give ", "Save a link", "Follow-up days", "This is not", "Each template", "Unknown time zone", "Too many", "This is the same", "A CV called", "That CV file", "CV not found", "Version not found", "Update ApplyTrack", "Give the company", "Use a web address", "Check the link again", "Too many keywords", "Role not found", "Change not found", "Company not found", "Give the paper", "Choose a reading", "Write the year", "Authors, venue", "Each review", "Paper not found", "Missing record", "Write a word limit", "Letter text", "This record already", "Letter not found", "That letter", "Weekly "];
                     if PLAIN.iter().any(|p| text.starts_with(p)) {
                         text
                     } else {
@@ -2672,6 +2694,87 @@ mod tests {
         assert_eq!(snapshots, 1);
         assert_eq!(crate::papers::list(&store.db)?.len(), 1);
         assert!(crate::letters::list(&store.db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_university_in_use_is_never_deleted_and_old_damage_still_opens() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut uni = academic_record("University", "Example University", "Researching", vec![]);
+        uni.archived = true;
+        let program = academic_record("PhD", "PhD in Testing", "Preparing", vec![uni.id.clone()]);
+        let (uni_id, program_id) = (uni.id.clone(), program.id.clone());
+        store.change(Action::Academic { record: uni })?;
+        store.change(Action::Academic { record: program })?;
+        let refused = store.change(Action::Purge { id: uni_id.clone() }).unwrap_err().to_string();
+        assert!(refused.starts_with("This university is still used by “PhD in Testing”"), "{refused}");
+        assert_eq!(academic::list(&store.db)?.len(), 2);
+        // What an earlier version could leave behind: a program without its university, a zone
+        // this computer does not know and a field it has never heard of. Everything still opens.
+        store.db.execute("DELETE FROM academics WHERE id=?", [&uni_id])?;
+        store.db.execute(
+            "UPDATE academics SET body=json_set(body,'$.fields.\"Submission deadline\"','2027-01-15 23:59 Mars/Olympus','$.fields.Later','x') WHERE id=?",
+            [&program_id],
+        )?;
+        drop(store);
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut left = academic::list(&store.db)?;
+        assert_eq!((left.len(), left[0].links.len()), (1, 0));
+        // Saving it again asks for a university in plain words.
+        left[0].body.fields.clear();
+        let asked = store.change(Action::Academic { record: left.remove(0) }).unwrap_err().to_string();
+        assert!(asked.starts_with("Choose one university"), "{asked}");
+        Ok(())
+    }
+
+    #[test]
+    fn time_zones_are_checked_when_saved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let mut prof = academic_record("Professor", "Dr. Ada Example", "Ready", vec![]);
+        prof.body.fields.insert("Time zone".into(), "Europe/Berlin".into());
+        store.change(Action::Academic { record: prof })?;
+        let mut bad = academic::list(&store.db)?.remove(0);
+        for zone in ["Mars/Olympus", "../etc/passwd", "/etc/passwd"] {
+            bad.body.fields.insert("Time zone".into(), zone.into());
+            assert!(store.change(Action::Academic { record: serde_json::from_value(serde_json::to_value(&bad)?)? }).is_err());
+        }
+        assert_eq!(academic::list(&store.db)?[0].body.fields["Time zone"], "Europe/Berlin");
+        Ok(())
+    }
+
+    #[test]
+    fn anything_saved_gets_a_daily_copy() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let copy = store.dir.join(format!("daily-{}.db", chrono::Local::now().date_naive()));
+        store.daily()?;
+        assert!(!copy.exists(), "an empty store needs no copy");
+        store.change(Action::Keep {
+            link: serde_json::from_value(serde_json::json!({
+                "id": "", "kind": "job", "url": "https://example.test/job", "note": "", "apply_by": "", "added": "2026-12-22", "record": ""
+            }))?,
+        })?;
+        store.daily()?;
+        assert!(copy.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn an_application_sent_by_email_keeps_its_day() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(dir.path().into(), |_| Ok("synthetic".into()))?;
+        let award = academic_record("Scholarship", "Example Award", "Preparing", vec![]);
+        let id = award.id.clone();
+        store.change(Action::Academic { record: award })?;
+        store.change(Action::Sent {
+            sent: serde_json::from_value(serde_json::json!({
+                "email": {"id": "", "target": id, "sent": "2026-12-20", "recipient": "", "template": "", "subject": "Application", "body": "Hello", "cv": ""},
+                "status": "Submitted", "follow_up": ""
+            }))?,
+        })?;
+        assert_eq!(academic::list(&store.db)?[0].body.fields["Submitted on"], "2026-12-20");
         Ok(())
     }
 

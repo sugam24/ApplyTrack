@@ -8,6 +8,7 @@ import { Chips, DateField, Field, Menu, Modal, Segmented, Select, niceDate, toda
 import { KeywordSearch, matchKeywords, noKeywords, type Keywords } from "../ui/filters";
 import { accept, checkFile, encode } from "./Vault";
 import { ago, localDay } from "./cvs";
+import { copyText } from "./Compose";
 import { academicTag } from "./status";
 import type { Academic } from "./Academics";
 import { blankLetter, letterKinds, letterStatus, limitState, submittedVersion, updated, words, type Letter, type LetterVersion } from "./letters";
@@ -315,7 +316,14 @@ function LetterForm({ letter, onClose, onSubmit }: { letter: Letter | null; onCl
                   )}
                   <label className="button">
                     <Upload /> {doc || file ? "Choose another file" : "Choose a file"}
-                    <input type="file" aria-label="Letter file" accept={accept} onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)} />
+                    <input type="file" aria-label="Letter file" accept={accept} onChange={(e) => {
+                      const chosen = e.currentTarget.files?.[0];
+                      e.currentTarget.value = "";
+                      if (!chosen) return;
+                      const bad = checkFile(chosen);
+                      report(bad);
+                      if (!bad) setFile(chosen);
+                    }} />
                   </label>
                 </div>
                 {file && <small className="muted">Saves {file.name} as a new version</small>}
@@ -376,7 +384,7 @@ function LetterForm({ letter, onClose, onSubmit }: { letter: Letter | null; onCl
                 <Menu
                   label="More actions for this letter"
                   items={[
-                    { label: "Mark as submitted", hidden: !current || !!current.submitted, onClick: () => onSubmit(live) },
+                    { label: "Mark as submitted", hidden: !current || !!current.submitted, onClick: () => (text !== (current?.text ?? "") || file ? report("Save your changes first, then mark the letter as submitted.") : onSubmit(live)) },
                     { label: "Delete letter", danger: true, onClick: () => ask(true) },
                   ]}
                 />
@@ -400,7 +408,7 @@ function LetterForm({ letter, onClose, onSubmit }: { letter: Letter | null; onCl
             </p>
             <div className="lettertext">{showing.text}</div>
             <footer className="formfoot">
-              <button onClick={() => navigator.clipboard?.writeText(showing.text)}>Copy text</button>
+              <button onClick={() => void copyText(showing.text).then((ok) => app.notify(ok ? "Text copied." : "Copy failed. Select the text and press Ctrl+C.", !ok))}>Copy text</button>
               <button className="primary" onClick={() => show(null)}>
                 Close
               </button>

@@ -172,8 +172,8 @@
   await step('add job from link', async () => {
     click(btn('Add from link')); await until(dlg); await sleep(200);
     const u = byLabel('Link to the job advert'); check('link box first', u);
-    setv(u, 'http://job-boards.greenhouse.io/examplecorp/jobs/4000000001'); click(btn('Fetch details', dlg())); await sleep(200);
-    check('http refused', /https/.test(txt($('[role=alert]', dlg()))));
+    setv(u, 'ftp://job-boards.greenhouse.io/examplecorp/jobs/4000000001'); click(btn('Fetch details', dlg())); await sleep(200);
+    check('other kinds of address refused', /https/.test(txt($('[role=alert]', dlg()))));
     setv(u, 'https://www.linkedin.com/jobs/view/123'); click(btn('Fetch details', dlg()));
     await until(() => $('[role=alert]', dlg()) && !/Reading/.test(txt(dlg())), 6000); await sleep(100);
     check('linkedin explained', /log|paste/i.test(txt($('[role=alert]', dlg()))), txt($('[role=alert]', dlg())));

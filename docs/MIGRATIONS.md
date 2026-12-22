@@ -60,6 +60,10 @@ Migration 010 adds `cv_drops(id, company, dropped, status, cv, url, website, int
 
 Migration 011 rebuilds `job_details` with one more allowed field, `country`, and copies every existing detail unchanged. The person's own country list lives in the planner body as an optional `countries` array (no table change); when it is missing the app offers United States and Germany. Names are trimmed, at most 80 characters and unique ignoring case. The upgrade keeps a verified `Backups/before-v11-<uuid>.db` snapshot first.
 
+## 1.10.0: no new storage format
+
+Universities and professors may hold a "Time zone" field (a name from `/usr/share/zoneinfo`) in their JSON body. It exists only when chosen by hand. ApplyTrack 1.9.0 and older refuse fields they do not know, so they cannot open a store that holds one; 1.10.0 keeps unknown fields and opens it.
+
 ## Storage format 15: letters and their versions (1.9.0)
 
 Migration 015 adds two tables and changes no existing row:

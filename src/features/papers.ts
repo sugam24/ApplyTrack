@@ -60,3 +60,10 @@ export function citeLine(p: Paper) {
 export function paperText(p: Paper, names: (id: string) => string) {
   return [p.title, p.authors, p.venue, p.year, ...reviewFields.map((f) => String(p[f.key])), ...p.records.map(names)].join(" ");
 }
+/** A pasted DOI ("10.1000/xyz", "doi:10.1000/xyz") or bare address as a link that opens. */
+export function paperLink(value: string) {
+  const v = value.trim();
+  const doi = /^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i.exec(v);
+  if (doi) return "https://doi.org/" + doi[1];
+  return /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#]\S*)?$/i.test(v) ? "https://" + v : v;
+}

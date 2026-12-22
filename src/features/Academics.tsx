@@ -25,7 +25,7 @@ import { LettersPage, RecordLetters } from "./Letters";
 import { EmailLog } from "./EmailLog";
 import { Approx } from "./Approx";
 import { localDay } from "./deadline";
-import { VPD_WEEKS, shift } from "./schedule";
+import { VPD_WEEKS, day, shift } from "./schedule";
 import type { SavedLink } from "./mail";
 import config from "./academics.json";
 import { accept, checkFile, size, type Doc } from "./Vault";
@@ -68,6 +68,9 @@ import {
   todayIso,
 } from "../ui/controls";
 import { blank } from "./Planner";
+import { LocalClock, LocalTime } from "../ui/localtime";
+import { placeOf, placeOfRecord, shortZone } from "./places";
+import { allZones } from "./deadline";
 
 /** Files to attach or detach when an academic record is saved. */
 export type FileChanges = { upload: File[]; attach: string[]; detach: string[] };
@@ -163,11 +166,11 @@ const layout: Record<Kind, [string, string[]][]> = {
     ["Eligibility", ["International applicants", "Eligibility"]],
   ],
   Professor: [
-    ["Professor", ["Department", "Email addresses", "Research areas"]],
+    ["Professor", ["Department", "Email addresses", "Time zone", "Research areas"]],
     ["Links", ["Lab URL", "Faculty URL", "Scholar URL"]],
     ["Fit", ["Match rating", "Funding", "Accepting students", "Intake", "Priority", "Contact by", "Next follow-up"]],
   ],
-  University: [["University", ["Country", "City", "Website", "Apply by", "Departments"]]],
+  University: [["University", ["Country", "City", "Time zone", "Website", "Apply by", "Departments"]]],
 };
 
 export function create(kind: Kind, extra: Partial<Academic> = {}): Academic {
@@ -199,6 +202,8 @@ const useIndex = () => {
 /* ---------- the list ---------- */
 
 type Sub = "PhD" | "Scholarship" | "Professor";
+const subs: Sub[] = ["PhD", "Scholarship", "Professor"];
+const NO_COUNTRY = "Not set";
 export default function AcademicsPage({ preset }: { preset: Preset }) {
   const app = useApp();
   const { academics, busy, now } = app;
@@ -207,13 +212,14 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
     "academics",
     { sub: "PhD" as Sub, kw: noKeywords as Keywords, group: "", country: "", degree: "" },
     {
-      sub: preset.sub as Sub | undefined,
+      sub: subs.includes(preset.sub as Sub) ? (preset.sub as Sub) : undefined,
       kw: preset.query ? { ...noKeywords, text: preset.query } : undefined,
       group: preset.group,
       country: preset.country,
     },
   );
-  const { sub, kw, group, country, degree } = filters;
+  const { kw, group, country, degree } = filters;
+  const sub: Sub = subs.includes(filters.sub) ? filters.sub : "PhD";
   const [paperView, setPaperView] = useState<"" | "Papers" | "Letters">(preset.sub === "Papers" || preset.sub === "Letters" ? preset.sub : "");
   const setGroup = (v: string) => setFilter("group", v);
   const setCountry = (v: string) => setFilter("country", v);
@@ -222,9 +228,10 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
   const live = academics.filter((a) => !a.archived);
   const ofKind = live.filter((a) => a.kind === sub);
   const countryList = [...new Set(ofKind.map((a) => countryOf(a, byId)).filter(Boolean))].sort();
+  if (ofKind.some((a) => !countryOf(a, byId))) countryList.push(NO_COUNTRY);
   const base = ofKind.filter(
     (a) =>
-      (!country || countryOf(a, byId) === country) &&
+      (!country || (countryOf(a, byId) || NO_COUNTRY) === country) &&
       (!degree || degreeOf(a) === degree) &&
       matchKeywords(
         kw,
@@ -370,6 +377,7 @@ export default function AcademicsPage({ preset }: { preset: Preset }) {
                     <td>
                       {a.kind === "Scholarship" ? f.Sponsor || uni?.name || "—" : uni?.name || "—"}
                       <small>{countryOf(a, byId) || "Country not set"}</small>
+                      <LocalClock place={placeOfRecord(a, byId)} />
                     </td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <StatusSelect
@@ -474,6 +482,7 @@ function EmailMany({ open, people, onClose }: { open: boolean; people: Academic[
   useEffect(() => {
     if (open) choose([]);
   }, [open]);
+  const byId = useIndex();
   const sent = (a: Academic) => a.body.contacts.some((c) => c.direction === "Sent");
   return (
     <Modal open={open} onClose={onClose} title="Email several professors" label="Email several">
@@ -512,6 +521,7 @@ function EmailMany({ open, people, onClose }: { open: boolean; people: Academic[
                   {p.status}
                   {sent(p) ? " · emailed before" : ""}
                 </small>
+                <LocalClock place={placeOfRecord(p, byId)} />
               </label>
             </li>
           ))}
@@ -568,12 +578,13 @@ export function Universities({ query }: { query: string }) {
         const programs = related.filter((a) => a.kind === "PhD");
         const profs = related.filter((a) => a.kind === "Professor");
         return (
-          <article key={u.id} className="orgcard" onClick={() => app.openRecord(u.id)}>
+          <article key={u.id} className="orgcard" onClick={() => app.openRecord(u.id)} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) app.openRecord(u.id); }}>
             <header>
               <Tag value={academicTag(u)} track="academic" />
               <div>
                 <h3>{u.name}</h3>
                 <small>{[u.body.fields.City, u.body.fields.Country].filter(Boolean).join(", ") || "Country not set"}</small>
+                <LocalClock place={placeOfRecord(u, new Map([[u.id, u]]))} />
               </div>
               <span onClick={(e) => e.stopPropagation()}>
                 <Menu
@@ -702,6 +713,16 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
           </p>
         </div>
       </div>
+      {!a.archived && (
+        <LocalTime
+          place={placeOfRecord(a, byId)}
+          remind={
+            a.kind === "Professor"
+              ? (date, time) => app.schedule(blank(date, time, { target: a.id, title: "Email " + a.name }))
+              : undefined
+          }
+        />
+      )}
       <div className="panelactions">
         {a.archived ? (
           <GroupBadge kind={a.kind} status={a.status} />
@@ -937,7 +958,7 @@ export function AcademicPanel({ record: a, onClose }: { record: Academic; onClos
           <ul className="timeline">
             {tasks.map((t) => (
               <li key={t.id}>
-                <time>{niceDate(t.due.slice(0, 10))}</time>
+                <time>{niceDate(day(t.due))}</time>
                 <span>
                   {t.kind} · {t.title}
                   {plan.marks[t.id] === "done" && " · done"}
@@ -1117,7 +1138,7 @@ export function AcademicEditor({
   const [draft, set] = useState<Academic | undefined>(initial);
   const [changes, setChanges] = useState<FileChanges>({ upload: [], attach: [], detach: [] });
   const [uniChoice, setUniChoice] = useState("");
-  const [newUni, setNewUni] = useState({ name: "", country: "" });
+  const [newUni, setNewUni] = useState({ name: "", country: "", city: "" });
   const [problem, report] = useState("");
   useEffect(() => {
     if (!open || !initial) return;
@@ -1125,7 +1146,7 @@ export function AcademicEditor({
     setChanges({ upload: [], attach: [], detach: [] });
     const uni = initial.links.find((id) => academics.find((a) => a.id === id)?.kind === "University");
     setUniChoice(uni ?? "");
-    setNewUni({ name: "", country: "" });
+    setNewUni({ name: "", country: "", city: "" });
     report("");
   }, [open, initial]);
   if (!draft) return <Modal open={false} onClose={onClose} title="" >{null}</Modal>;
@@ -1173,6 +1194,41 @@ export function AcademicEditor({
             options={choices.Degree.map((c) => ({ value: c, label: c }))}
           />
         </div>
+      );
+    if (k === "Time zone") {
+      // Worked out from the city and country; chosen by hand only when that is not right.
+      const uni = kind === "University" ? draft! : academics.find((a) => a.id === uniChoice);
+      const set = kind === "University" ? "" : uni?.body.fields["Time zone"];
+      const found = set ? { zone: set } : uni ? placeOf(uni.body.fields.City ?? "", uni.body.fields.Country ?? "", uni.name) : null;
+      const auto = found && "zone" in found ? shortZone(found.zone) + " time" : "";
+      return (
+        <Field
+          key={k}
+          label="Time zone"
+          hint={
+            v
+              ? "Used for the local time shown with this record"
+              : auto
+                ? "Change it only if this is not right"
+                : found && "ask" in found
+                  ? "Add the city with its state, like “Austin, TX”, or choose the zone"
+                  : kind === "University" ? "Found from the country and city" : "Found from the university's city"
+          }
+        >
+          <Select
+            searchable
+            value={v}
+            options={[{ value: "", label: auto ? "Automatic: " + auto : "Automatic" }, ...allZones().map((z) => ({ value: z, label: z.replace(/_/g, " ") }))]}
+            onChange={(x) => setField(k, x)}
+          />
+        </Field>
+      );
+    }
+    if (k === "City")
+      return (
+        <Field key={k} label="City">
+          <input value={v} placeholder="City, or City, State" onChange={(e) => setField(k, e.target.value)} />
+        </Field>
       );
     if (k === "Country")
       return (
@@ -1224,8 +1280,8 @@ export function AcademicEditor({
     const f = body.fields;
     return {
       name: draft!.name,
-      university: uniChoice === NEW_UNI ? newUni.name : uniChoice ? "x" : "",
-      degree: "",
+      university: uniChoice === NEW_UNI ? newUni.name : academics.find((a) => a.id === uniChoice)?.name ?? "",
+      degree: f.Degree === "Master's" ? f.Degree : "",
       country: f.Country ?? "",
       intake: f.Intake ?? "",
       deadline: f["Submission deadline"] ?? "",
@@ -1240,7 +1296,6 @@ export function AcademicEditor({
   function fillFrom(values: Record<string, string>, found: Fetched) {
     if (!draft) return;
     const f = { ...body.fields };
-    const empty = (k: string) => !f[k]?.trim() || (choices[k] && f[k] === choices[k][0]);
     const map: Record<string, string> = {
       country: "Country",
       intake: "Intake",
@@ -1251,9 +1306,8 @@ export function AcademicEditor({
       language: "Language requirements",
       tests: "Tests",
     };
-    for (const [from, to] of Object.entries(map)) if (values[from] && empty(to)) f[to] = values[from];
-    if (values.country && !app.countries.includes(values.country) && f.Country === values.country) f.Country = values.country;
-    if (values.degree && (empty("Degree") || f.Degree === "PhD")) f.Degree = values.degree === "Master's" ? "Master's" : "PhD";
+    for (const [from, to] of Object.entries(map)) if (values[from]) f[to] = values[from];
+    if (values.degree) f.Degree = values.degree === "Master's" ? "Master's" : "PhD";
     if (values.uniAssist === "Yes") f["uni-assist"] = "Yes";
     if (!f["Program URL"]) f["Program URL"] = found.url;
     if (values.apply && /^https?:\/\//.test(values.apply.split(/\s/).find((w) => /^https?:\/\//.test(w)) ?? "") && !f["Portal URL"])
@@ -1267,13 +1321,13 @@ export function AcademicEditor({
     let checklist = body.checklist;
     if (!checklist.length && (f["uni-assist"] === "Yes" || f.Country === "Germany"))
       checklist = standard.map((text) => ({ text, done: false }));
-    set({ ...draft, name: draft.name.trim() ? draft.name : values.name ?? draft.name, body: { ...body, fields: f, checklist } });
-    if (values.university && !uniChoice) {
+    set({ ...draft, name: values.name ?? draft.name, body: { ...body, fields: f, checklist } });
+    if (values.university) {
       const known = academics.find((a) => a.kind === "University" && !a.archived && a.name.toLowerCase() === values.university.toLowerCase());
       if (known) setUniChoice(known.id);
       else {
         setUniChoice(NEW_UNI);
-        setNewUni({ name: values.university, country: values.country ?? "" });
+        setNewUni({ name: values.university, country: values.country ?? "", city: values.city ?? "" });
       }
     }
     if (found.text) {
@@ -1288,6 +1342,16 @@ export function AcademicEditor({
     const fields = Object.fromEntries(
       Object.entries(draft.body.fields).map(([k, v]) => [k, urlField(k) ? webAddress(v) : v.trim() === v ? v : v.trim()]),
     );
+    for (const r of draft.body.resources ?? []) {
+      if (!r.title.trim()) {
+        report("Every note or link needs a short title.");
+        return;
+      }
+      if (r.kind === "Link" && !/^https?:\/\/\S+$/.test(webAddress(r.value))) {
+        report(`“${r.title}” needs a web address starting with https://`);
+        return;
+      }
+    }
     let links = otherLinks;
     if (kind !== "University") {
       if (uniChoice === NEW_UNI) {
@@ -1297,21 +1361,14 @@ export function AcademicEditor({
         }
         const uni = create("University", { name: newUni.name.trim() });
         uni.body.fields.Country = newUni.country;
+        if (newUni.city.trim()) uni.body.fields.City = newUni.city.trim();
         if (!(await app.saveAcademic(uni))) return;
+        // Saved: if the program itself still needs a change, it must not be made a second time.
+        setUniChoice(uni.id);
         links = [...links, uni.id];
       } else if (uniChoice) links = [...links, uniChoice];
       else if (kind === "PhD") {
         report("Choose the university for this program, or add a new one.");
-        return;
-      }
-    }
-    for (const r of draft.body.resources ?? []) {
-      if (!r.title.trim()) {
-        report("Every note or link needs a short title.");
-        return;
-      }
-      if (r.kind === "Link" && !/^https?:\/\/\S+$/.test(webAddress(r.value))) {
-        report(`“${r.title}” needs a web address starting with https://`);
         return;
       }
     }
@@ -1406,6 +1463,9 @@ export function AcademicEditor({
                     options={opts(countryChoices(app.countries, newUni.country))}
                     onChange={(country) => setNewUni({ ...newUni, country })}
                   />
+                </Field>
+                <Field label="Its city" hint="Shows the right local time there">
+                  <input value={newUni.city} onChange={(e) => setNewUni({ ...newUni, city: e.target.value })} placeholder="City, or City, State" />
                 </Field>
               </div>
             )}

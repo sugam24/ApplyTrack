@@ -59,6 +59,9 @@ import {
   todayIso,
 } from "../ui/controls";
 import { blank } from "./Planner";
+import { day } from "./schedule";
+import { LocalTime } from "../ui/localtime";
+import { placeOfJob } from "./places";
 import LinkFill, { type Fetched } from "./LinkFill";
 import { DeadlineField, When } from "../ui/when";
 import { versionLabel } from "./cvs";
@@ -229,10 +232,7 @@ export default function JobsPage({ preset }: { preset: Preset }) {
           <button
             disabled={busy}
             onClick={() => {
-              for (const id of selected) {
-                const j = active.find((x) => x.id === id);
-                if (j) app.trashJob(j, true);
-              }
+              void app.trashJobs(active.filter((j) => selected.includes(j.id)), true);
               pick([]);
             }}
           >
@@ -429,6 +429,7 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
           </p>
         </div>
       </div>
+      {!job.deleted && <JobTime job={job} />}
       <div className="panelactions">
         {job.deleted ? (
           <GroupBadge kind="Job" status={job.status} />
@@ -565,7 +566,7 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
           <ul className="timeline">
             {tasks.map((t) => (
               <li key={t.id}>
-                <time>{niceDate(t.due.slice(0, 10))}</time>
+                <time>{niceDate(day(t.due))}</time>
                 <span>
                   {t.kind} · {t.title}
                   {plan.marks[t.id] === "done" && " · done"}
@@ -593,6 +594,12 @@ export function JobPanel({ job, onClose }: { job: Job; onClose: () => void }) {
   );
 }
 
+/** Shown when the job has a place; a remote job has no local time. */
+function JobTime({ job }: { job: Job }) {
+  const place = placeOfJob(job);
+  return place && "zone" in place ? <LocalTime place={place} /> : null;
+}
+
 /* ---------- add and edit ---------- */
 
 const choices: Record<string, string[]> = {
@@ -612,7 +619,6 @@ export function JobForm({
   link,
   onClose,
   save,
-  error,
 }: {
   open: boolean;
   job?: Job;
@@ -627,7 +633,6 @@ export function JobForm({
     id: string | undefined,
     uploads: { field: string; filename: string; encoded: string }[],
   ) => Promise<boolean>;
-  error: string;
 }) {
   const app = useApp();
   const { busy, native, docs, jobs } = app;
@@ -638,6 +643,8 @@ export function JobForm({
   const [problem, report] = useState("");
   const [hint, suggest] = useState("");
   const [round, reset] = useState(0);
+  /** After "Save and add another": nothing of the first job, its link included, carries over. */
+  const [next, setNext] = useState(false);
   const [deadline, setDeadline] = useState(job?.details.deadline ?? "");
   const advert = useRef<Fetched | null>(null);
   const files = useRef<Record<string, Choice>>({});
@@ -649,6 +656,7 @@ export function JobForm({
     setCountry(job?.details.country ?? "");
     setDeadline(job?.details.deadline ?? "");
     advert.current = null;
+    setNext(false);
     setSel(Object.fromEntries(Object.keys(choices).map((k) => [k, job?.details[k] ?? ""])));
     files.current = { cv: parseChoice(job?.details.cv), cover: parseChoice(job?.details.cover) };
     warn("");
@@ -669,16 +677,17 @@ export function JobForm({
   function fillFrom(values: Record<string, string>, found: Fetched) {
     for (const [k, v] of Object.entries(values)) {
       const el = input(k);
-      if (el && "value" in el && !el.value.trim()) el.value = v;
+      // Only ticked values arrive here, and a filled field is ticked only on purpose.
+      if (el && "value" in el) el.value = v;
     }
     const pick = (list: string[], v?: string) =>
       v ? list.find((c) => c.toLowerCase().replace(/[^a-z]/g, "") === v.toLowerCase().replace(/[^a-z]/g, "")) ?? v : "";
     const nextSel = { ...sel };
-    if (values.arrangement && !sel.arrangement) nextSel.arrangement = pick(choices.arrangement, values.arrangement);
-    if (values.employment && !sel.employment) nextSel.employment = pick(choices.employment, values.employment);
+    if (values.arrangement) nextSel.arrangement = pick(choices.arrangement, values.arrangement);
+    if (values.employment) nextSel.employment = pick(choices.employment, values.employment);
     setSel(nextSel);
-    if (values.country && !country) setCountry(pick(app.countries, values.country));
-    if (values.deadline && !deadline) setDeadline(values.deadline);
+    if (values.country) setCountry(pick(app.countries, values.country));
+    if (values.deadline) setDeadline(values.deadline);
     const url = input("url");
     if (url && !url.value.trim()) url.value = found.url;
     const description = input("description");
@@ -732,6 +741,10 @@ export function JobForm({
     if (!(await save(draft, job?.id, uploads))) return;
     if (another) {
       files.current = {};
+      advert.current = null;
+      setNext(true);
+      setDeadline("");
+      report("");
       setStatus("Applied");
       setCountry("");
       setSel({});
@@ -747,6 +760,7 @@ export function JobForm({
       onClose={onClose}
       busy={busy}
       wide
+      formKey={round}
       title={job ? `Edit ${jobTag(job)} · ${job.company}` : "Add job"}
       label={job ? "Edit job" : "Add job"}
     >
@@ -774,8 +788,8 @@ export function JobForm({
         {(!job || link) && (
           <LinkFill
             kind="job"
-            url={link?.url || job?.details.url}
-            auto={!!link?.url}
+            url={next ? "" : link?.url || job?.details.url}
+            auto={!next && !!link?.url}
             current={current}
             onFill={fillFrom}
           />
@@ -799,7 +813,7 @@ export function JobForm({
               />
             </Field>
             <Field label="Role">
-              <input name="title" defaultValue={job?.title ?? presetTitle} maxLength={250} required pattern=".*\S.*" />
+              <input name="title" defaultValue={job?.title ?? (next ? "" : presetTitle)} maxLength={250} required pattern=".*\S.*" />
             </Field>
             <Field label="Status">
               <Select
@@ -816,7 +830,12 @@ export function JobForm({
             </Field>
             {!["Saved", "Preparing"].includes(status) && (
               <Field label="Applied on">
-                <DateField name="date" value={job?.date || todayIso()} clearable={false} />
+                {job && !job.date && !["Saved", "Preparing"].includes(job.status) ? (
+                  // Sent, but the day was never recorded: it stays empty until you give one.
+                  <DateField name="date" value="" placeholder="Not recorded" />
+                ) : (
+                  <DateField name="date" value={job?.date || todayIso()} clearable={false} />
+                )}
               </Field>
             )}
             <Field label="Location">
@@ -955,7 +974,7 @@ export function JobForm({
         </section>
         {hint && !warning && <p className="callout">{hint}</p>}
         {warning && <p role="alert" className="callout warn">{warning}. Save again to keep both applications.</p>}
-        {(problem || error) && <p role="alert" className="callout danger">{problem || error}</p>}
+        {problem && <p role="alert" className="callout danger">{problem}</p>}
         {!native && <p className="muted">Practice mode: sample jobs last for this session only.</p>}
         <footer className="formfoot">
           <button type="button" onClick={onClose} disabled={busy}>

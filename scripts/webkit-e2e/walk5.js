@@ -200,11 +200,11 @@
     setv(search, 'nothing like this'); await sleep(300);
     check('search can find nothing', $$('.paperrow').length === 0 && /No papers match/.test(txt(main())));
     setv(search, ''); await sleep(300);
-    click(btn('PDF', $('.paperrow'))); await until(() => $('.overlay.viewer'), 3000);
-    const v = $('.overlay.viewer');
+    click(btn('PDF', $('.paperrow'))); await until(() => $('dialog.viewer'), 3000);
+    const v = $('dialog.viewer');
     check('PDF opens inside the app', v && /graphs-for-good/.test(v.getAttribute('aria-label')), v && v.getAttribute('aria-label'));
     go('Documents'); await sleep(400);
-    check('viewer closed on another page', !$('.overlay.viewer'));
+    check('viewer closed on another page', !$('dialog.viewer'));
     check('paper file in Documents', /graphs-for-good\.pdf/.test(txt(main())));
   });
 

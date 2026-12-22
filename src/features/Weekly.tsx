@@ -137,7 +137,7 @@ export default function WeeklyPage() {
 }
 
 function lines(items: Item[], none: string) {
-  return items.length ? items.map((x) => `${niceDate(x.date)} · ${x.tag ? x.tag + " " : ""}${x.label} · ${x.what}`) : [none];
+  return items.length ? items.map((x) => `${niceDate(x.date)} · ${x.tag ? x.tag + " " : ""}${x.label}${x.what && " · " + x.what}`) : [none];
 }
 
 function WeeklySettings({ open, onClose }: { open: boolean; onClose: () => void }) {

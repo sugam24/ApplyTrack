@@ -4,7 +4,8 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Globe, Loader } from "lucide-react";
-import { useApp } from "../app/context";
+import { useApp, webAddress } from "../app/context";
+import { parseDate } from "../ui/controls";
 
 export type Found = { value: string; source: string; sure: boolean };
 export type Fetched = { kind: "job" | "program"; url: string; via: string; fields: Record<string, Found>; text: string };
@@ -72,11 +73,13 @@ export default function LinkFill({
     if (auto && startUrl) void read();
   }, []);
   async function read() {
-    const link = url.trim();
-    if (!/^https:\/\//i.test(link)) {
-      report(/^http:\/\//i.test(link) ? "Only https:// links are read. Try the same address with https://." : "Paste a full link that starts with https://");
+    // Pages are only read over https; "example.com/job" and http:// links are tried that way.
+    const link = webAddress(url).replace(/^http:\/\//i, "https://");
+    if (!/^https:\/\/[^\s/]+\.[^\s]+$/i.test(link)) {
+      report("Paste the full link of the page, such as https://example.com/jobs/123");
       return;
     }
+    setUrl(link);
     if (!app.native) {
       report("Reading links works in the desktop app. Here, paste the advert text into the form.");
       return;
@@ -128,7 +131,7 @@ export default function LinkFill({
       {found && (
         <div className="review">
           <p>
-            Read from <b>{found.via}</b>. Check each value; ticked ones go into empty fields. Fields marked “check” were
+            Read from <b>{found.via}</b>. Check each value; ticked ones go into the form. Fields marked “check” were
             guessed from loose text.
           </p>
           {rows.length ? (
@@ -187,10 +190,24 @@ export default function LinkFill({
               type="button"
               className="primary"
               onClick={() => {
-                const values = Object.fromEntries(rows.filter((k) => use[k] && edits[k]?.trim()).map((k) => [k, edits[k].trim()]));
+                // Something typed into the form after the page was read is kept, too.
+                const now = current();
+                const values = Object.fromEntries(
+                  rows.filter((k) => use[k] && edits[k]?.trim() && (have[k]?.trim() || !now[k]?.trim())).map((k) => [k, edits[k].trim()]),
+                );
+                if (values.deadline && !/^\d{4}-\d\d-\d\d( \d\d:\d\d \S+)?$/.test(values.deadline)) {
+                  const date = parseDate(values.deadline);
+                  if (!date) {
+                    report("Write the deadline as a full date, like 15 Dec 2026, or untick it.");
+                    return;
+                  }
+                  values.deadline = date;
+                }
+                report("");
                 onFill(values, found);
                 setFound(null);
-                app.notify("Filled " + Object.keys(values).length + " fields. Check them, then save.");
+                const n = Object.keys(values).length;
+                app.notify(n ? `Filled ${n} field${n === 1 ? "" : "s"}. Check ${n === 1 ? "it" : "them"}, then save.` : "The advert text was kept. No other field was changed.");
               }}
             >
               Fill the form

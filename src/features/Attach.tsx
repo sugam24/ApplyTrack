@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Eye, Paperclip, X } from "lucide-react";
 import { accept, checkFile, size, type Doc } from "./Vault";
-import { Select } from "../ui/controls";
-import { versionLabel, versionOf, type Library } from "./cvs";
+import { Select, niceDate } from "../ui/controls";
+import { localDay, versionLabel, versionOf, type Library } from "./cvs";
 
 /** What a CV or cover letter field holds while the job form is open. */
 export type Choice =
@@ -63,7 +63,11 @@ export default function Attach({
 }) {
   const [choice, set] = useState<Choice>(() => parseChoice(initial));
   const [problem, report] = useState("");
+  // What was typed or chosen before switching to another kind comes back when you switch back.
+  const kept = useRef<{ text: string; file?: Choice }>({ text: choice.mode === "text" ? choice.text : "" });
   const update = (next: Choice) => {
+    if (next.mode === "text") kept.current.text = next.text;
+    if (next.mode === "file" || (next.mode === "doc" && next.digest)) kept.current.file = next;
     set(next);
     onChange(next);
   };
@@ -119,12 +123,10 @@ export default function Attach({
                 onChange={() =>
                   update(
                     mode === "text"
-                      ? { mode: "text", text: "" }
+                      ? { mode: "text", text: kept.current.text }
                       : mode === "none"
                         ? { mode: "none" }
-                        : options[0]
-                          ? { mode: "doc", digest: options[0].digest }
-                          : { mode: "doc", digest: "" },
+                        : kept.current.file ?? { mode: "doc", digest: options.find((d) => d.category === category)?.digest ?? "" },
                   )
                 }
               />
@@ -169,7 +171,7 @@ export default function Attach({
                     return {
                       value: d.digest,
                       label: mine || d.filename,
-                      hint: mine ? d.filename : d.category + " · added " + d.created.slice(0, 10),
+                      hint: mine ? d.filename : d.category + " · added " + niceDate(localDay(d.created)),
                     };
                   }),
                 ]}
@@ -192,7 +194,10 @@ export default function Attach({
           <button
             type="button"
             aria-label="Remove chosen file"
-            onClick={() => update({ mode: "none" })}
+            onClick={() => {
+              kept.current.file = undefined;
+              update({ mode: "none" });
+            }}
           >
             <X />
           </button>
